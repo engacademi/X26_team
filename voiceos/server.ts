@@ -2,6 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { readFileSync } from "node:fs";
 
 // VoiceOS glance helper, inlined as the integration SDK does.
 function glanceResult(blocks: Array<Record<string, unknown> & { type: string }>) {
@@ -10,6 +11,18 @@ function glanceResult(blocks: Array<Record<string, unknown> & { type: string }>)
 }
 const jsonResult = (payload: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(payload) }] });
 
+// VoiceOS's "Create" box starts this server as a plain command without setup fields,
+// so the token can also come from --token=... or from studio/.env.local next door.
+function devToken(): string {
+  if (process.env.FIK_DEV_TOKEN) return process.env.FIK_DEV_TOKEN;
+  const arg = process.argv.find(a => a.startsWith("--token="));
+  if (arg) return arg.slice("--token=".length);
+  try {
+    const env = readFileSync(new URL("../studio/.env.local", import.meta.url), "utf8");
+    return env.match(/^FIK_DEV_TOKEN=(.+)$/m)?.[1].trim() ?? "";
+  } catch { return ""; }
+}
+const TOKEN = devToken();
 const API = (process.env.FIK_API_URL || "http://localhost:3100").replace(/\/+$/, "");
 
 type Json = Record<string, any>;
@@ -18,7 +31,7 @@ async function command(type: string, args: Json = {}): Promise<Json> {
   try {
     response = await fetch(`${API}/api/commands`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.FIK_DEV_TOKEN ?? ""}` },
+      headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
       body: JSON.stringify({ type, args }),
       signal: AbortSignal.timeout(27_000),
     });
@@ -80,7 +93,7 @@ const designShape = {
     .describe("Charging-cable channel through the base (default true). phone_stand only."),
 };
 
-const manifest = JSON.parse(await Bun.file(new URL("./voiceos.integration.json", import.meta.url)).text());
+const manifest = JSON.parse(readFileSync(new URL("./voiceos.integration.json", import.meta.url), "utf8"));
 const describe = (name: string) => manifest.tools.find((t: Json) => t.name === name)?.description ?? name;
 
 const server = new McpServer({ name: "fik", version: manifest.version });
