@@ -10,6 +10,7 @@ A VoiceOS Agent Mode integration (`local-mcp`, run with Bun). Each tool forwards
 | `approve_design` | Yes | Freezes the revision; the page exports the STL |
 | `fabricate` | Yes, with editable route, quantity, material and address | `3d_print`: simulated quote and order with a shipping timeline. `manufacture`: a request-for-quote email for VoiceOS to send |
 | `get_status` | No | Current stage, revision and order |
+| `pair_studio` | No | Pairs with a hosted Studio page by the 4-digit code it shows. Not needed for a local Studio. |
 
 ## Set up
 
@@ -17,7 +18,7 @@ A VoiceOS Agent Mode integration (`local-mcp`, run with Bun). Each tool forwards
 
    ```sh
    cd studio
-   cp .env.example .env.local   # set FIK_DEV_TOKEN to any secret, NEXT_PUBLIC_FIK_API to http://localhost:3100
+   cp .env.example .env.local   # set FIK_DEV_TOKEN to any secret
    npm run setup:solidcraft
    npm run dev -- -p 3100
    ```
@@ -35,6 +36,16 @@ A VoiceOS Agent Mode integration (`local-mcp`, run with Bun). Each tool forwards
 3. From the repository root, run `node -p "'node --experimental-strip-types ' + JSON.stringify(require('node:path').resolve('voiceos/server.ts'))"` with Node.js 22.12 or later. Paste the printed command into **Create** in VoiceOS Integrations. The bridge reads the token from `studio/.env.local` and connects to port 3100. On versions with **Install from folder**, choose `voiceos/` and enter the same token in **Fik dev token**.
 
 4. After editing `server.ts` or the manifest, press **Reload** on the integration.
+
+## Hosted Studio
+
+The bridge takes its settings from arguments as well as the environment: `--api=` (or `FIK_API_URL`), `--token=` (or `FIK_DEV_TOKEN`) and `--pair=` (or `FIK_PAIR_CODE`). For the hosted Studio, the command VoiceOS runs is:
+
+```sh
+/opt/homebrew/bin/node /full/path/to/voiceos/server.ts --api=https://x26team.vercel.app --token=<FIK_DEV_TOKEN from Railway>
+```
+
+Open https://x26team.vercel.app, read the pairing code at the top left and say "Pair Fik with code 4821". The bridge sends the code with every call and saves it in `voiceos/.fik-pair.json`, so it survives a restart until you pair again. A call without a code, or with a code no open page has, returns an error asking the user for the code.
 
 ## Things to say
 

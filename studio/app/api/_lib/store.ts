@@ -1,10 +1,25 @@
-// In-memory Fik session for the local demo. Lives on globalThis so it survives hot reloads.
+// In-memory Fik sessions. They live on globalThis so every route bundle and hot reload sees the same ones.
+// Local mode has one session. Hosted mode (FIK_HOSTED=1) gives each browser its own, and VoiceOS reaches
+// one by its pairing code.
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { badgeDefaults, designTitle, normalize, type Design } from "@/lib/recipes";
 
+/** One line in the Vision to Reality chat. Cards carry the structured part of a reply. */
+export type ChatCard =
+  | { kind: "design"; revision: number; design: Design }
+  | { kind: "checked"; revision: number; volume_mm3: number }
+  | { kind: "stl"; revision: number; url: string; filename: string; bytes: number }
+  | { kind: "order"; order: Order }
+  | { kind: "rfq"; rfq: Rfq };
+export type ChatEntry = { id: number; role: "user" | "fik"; text: string; via?: "voiceos" | "typed" | "button"; card?: ChatCard; at: string };
+
 export type FikEvent =
+  | { type: "chat"; entry: ChatEntry }
   | { type: "design.requested" | "design.revised"; revision: number; design: Design }
   | { type: "design.approved"; revision: number }
-  | { type: "order.status"; status: string; order_id?: string };
+  | { type: "order.status"; status: string; order_id?: string }
+  | { type: "paired" };
 
 export type Build = {
   revision: number;
@@ -28,9 +43,20 @@ export type Order = {
   history: { status: string; at: string }[];
 };
 
-export type Rfq = { to: string; subject: string; body: string; attachment: string };
+export type Rfq = { to: string; subject: string; body: string; attachment: string; stl?: ArtifactRef };
+
+/** An exported STL kept in memory so the VoiceOS bridge can attach it to the RFQ email. */
+export type ArtifactRef = { url: string; filename: string; sha256: string; bytes: number; revision: number };
+type Artifact = ArtifactRef & { key: string; data: Uint8Array };
 
 type Session = {
+  id: string;
+  /** Four digits shown on the page in hosted mode; VoiceOS sends it as x-fik-pair. */
+  pairCode: string;
+  paired: boolean;
+  /** Changes when the server restarts, so a reconnecting page knows to drop its old chat. */
+  epoch: string;
+  touched: number;
   revision: number;
   stage: "idle" | "designing" | "designed" | "approved" | "ordered" | "rfq_drafted";
   design: Design | null;
@@ -39,6 +65,11 @@ type Session = {
   approved: { revision: number; stl_file: string } | null;
   order: Order | null;
   rfq: Rfq | null;
+  artifact: Artifact | null;
+  chat: ChatEntry[];
+  /** Chat ids and STL waiters live on the session: each route bundle loads its own copy of this module. */
+  chatSeq: number;
+  artifactWaiters: (() => void)[];
   subscribers: Set<(event: FikEvent) => void>;
   /** Last time a Studio page was connected, and the last design revision a page received. */
   lastSeen: number;
@@ -47,11 +78,118 @@ type Session = {
   timers: ReturnType<typeof setTimeout>[];
 };
 
-const g = globalThis as typeof globalThis & { __fikSession?: Session };
-export const session: Session = (g.__fikSession ??= {
-  revision: 0, stage: "idle", design: null, brief: "", build: null, approved: null, order: null, rfq: null,
-  subscribers: new Set(), lastSeen: 0, deliveredRevision: 0, waiters: new Map(), timers: [],
+function newSession(id: string, pairCode: string): Session {
+  return { id, pairCode, paired: false, epoch: randomBytes(4).toString("hex"), touched: Date.now(),
+    revision: 0, stage: "idle", design: null, brief: "", build: null, approved: null, order: null, rfq: null, artifact: null,
+    chat: [], chatSeq: 0, artifactWaiters: [], subscribers: new Set(), lastSeen: 0, deliveredRevision: 0, waiters: new Map(), timers: [] };
+}
+
+type Registry = { local: Session; byId: Map<string, Session>; byCode: Map<string, Session>; als: AsyncLocalStorage<Session> };
+const g = globalThis as typeof globalThis & { __fikSessions?: Registry };
+const registry: Registry = (g.__fikSessions ??= {
+  local: newSession("local", ""), byId: new Map(), byCode: new Map(), als: new AsyncLocalStorage<Session>(),
 });
+
+/** The session of the request being handled (set by withBrowserSession or withPairedSession). */
+export const currentSession = () => registry.als.getStore() ?? registry.local;
+
+/** Everything below reads and writes `session`; it resolves to the current request's session. */
+export const session = new Proxy({} as Session, {
+  get: (_target, key) => Reflect.get(currentSession(), key),
+  set: (_target, key, value) => Reflect.set(currentSession(), key, value),
+});
+
+export const hosted = process.env.FIK_HOSTED === "1";
+const COOKIE = "fik_studio";
+const IDLE_MS = 6 * 60 * 60 * 1000;
+const MAX_SESSIONS = 300;
+
+function drop(s: Session) {
+  for (const t of s.timers) clearTimeout(t);
+  registry.byId.delete(s.id);
+  registry.byCode.delete(s.pairCode);
+}
+
+function makeRoom() {
+  const now = Date.now();
+  for (const s of registry.byId.values()) if (!s.subscribers.size && now - Math.max(s.touched, s.lastSeen) > IDLE_MS) drop(s);
+  while (registry.byId.size >= MAX_SESSIONS) {
+    let oldest: Session | null = null;
+    for (const s of registry.byId.values()) if (!s.subscribers.size && (!oldest || s.touched < oldest.touched)) oldest = s;
+    if (!oldest) throw new CommandError("Fik Studio is full right now. Try again in a few minutes.", 503);
+    drop(oldest);
+  }
+}
+
+function newPairCode() {
+  for (;;) {
+    const code = String(randomInt(1000, 10000));
+    if (!registry.byCode.has(code)) return code;
+  }
+}
+
+/** A browser's session from its cookie. A browser without one gets a new session and a Set-Cookie value. */
+function browserSession(request: Request): { session: Session; cookie?: string } {
+  if (!hosted) return { session: registry.local };
+  const id = request.headers.get("cookie")?.match(/(?:^|;\s*)fik_studio=([a-f0-9]{32})(?:;|$)/)?.[1];
+  const found = id ? registry.byId.get(id) : undefined;
+  if (found) { found.touched = Date.now(); return { session: found }; }
+  makeRoom();
+  const created = newSession(randomBytes(16).toString("hex"), newPairCode());
+  registry.byId.set(created.id, created);
+  registry.byCode.set(created.pairCode, created);
+  const https = (request.headers.get("x-forwarded-proto") ?? new URL(request.url).protocol).startsWith("https");
+  return { session: created,
+    cookie: `${COOKIE}=${created.id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${IDLE_MS / 1000}${https ? "; Secure" : ""}` };
+}
+
+/** Runs a browser request inside that browser's session. */
+export async function withBrowserSession(request: Request, handler: () => Response | Promise<Response>) {
+  let resolved: ReturnType<typeof browserSession>;
+  try { resolved = browserSession(request); } catch (error) {
+    return Response.json({ error: (error as Error).message }, { status: error instanceof CommandError ? error.status : 500 });
+  }
+  const response = await registry.als.run(resolved.session, handler);
+  if (resolved.cookie) response.headers.append("set-cookie", resolved.cookie);
+  return response;
+}
+
+/** VoiceOS requests: hosted, the x-fik-pair header names the page to drive; local, there is only one. */
+export function pairedSession(request: Request): Session {
+  if (!hosted) return registry.local;
+  const code = (request.headers.get("x-fik-pair") ?? "").replace(/\D/g, "");
+  if (!code)
+    throw new CommandError("This Fik Studio is hosted, so VoiceOS has to pair with the user's page first. Ask for the 4-digit code shown in Fik Studio, then call pair_studio with it.", 428);
+  const found = registry.byCode.get(code);
+  if (!found)
+    throw new CommandError(`No open Fik Studio has pairing code ${code}. Ask the user to read the code shown at the top left of Fik Studio, then call pair_studio again.`, 404);
+  found.touched = Date.now();
+  return found;
+}
+export const inSession = <T>(s: Session, fn: () => T) => registry.als.run(s, fn);
+
+export function say(entry: Omit<ChatEntry, "id" | "at">) {
+  const full = { ...entry, id: ++session.chatSeq, at: new Date().toISOString() };
+  session.chat = [...session.chat.slice(-79), full];
+  emit({ type: "chat", entry: full });
+  return full;
+}
+
+/** Order updates rewrite the order's card in place, so the chat keeps one live timeline per order. */
+function updateOrderCard(order: Order) {
+  const card: ChatCard = { kind: "order", order: { ...order, history: [...order.history] } };
+  for (let i = session.chat.length - 1; i >= 0; i--) {
+    const entry = session.chat[i];
+    if (entry.card?.kind === "order" && entry.card.order.id === order.id) {
+      const updated = { ...entry, card };
+      session.chat = session.chat.map(e => (e.id === entry.id ? updated : e));
+      emit({ type: "chat", entry: updated });
+      if (/delivered/i.test(order.status)) say({ role: "fik", text: `Delivered to ${order.ship_to}.` });
+      return;
+    }
+  }
+  say({ role: "fik", text: `${order.status}.`, card });
+}
 
 export function emit(event: FikEvent) {
   for (const send of session.subscribers) send(event);
@@ -64,9 +202,40 @@ export function emit(event: FikEvent) {
 /** The page reconnects its event stream on every design change, so a brief gap still counts as open. */
 export const studioOpen = () => session.subscribers.size > 0 || Date.now() - session.lastSeen < 10000;
 
+const artifactRef = (a: Artifact | null): ArtifactRef | null =>
+  a && { url: a.url, filename: a.filename, sha256: a.sha256, bytes: a.bytes, revision: a.revision };
+
 export function snapshot() {
   const { revision, stage, design, brief, build, approved, order, rfq } = session;
-  return { revision, stage, design, brief, build, approved, order, rfq, studio_connected: studioOpen() };
+  return { revision, stage, design, brief, build, approved, order, rfq, artifact: artifactRef(session.artifact ?? null),
+    chat: session.chat, studio_connected: studioOpen(), hosted, pair_code: hosted ? session.pairCode : null,
+    paired: session.paired, epoch: session.epoch };
+}
+
+/** The page uploads the STL it exported for the approved revision. */
+export async function recordArtifact(revision: number, data: Uint8Array) {
+  const { approved } = session;
+  if (!approved || approved.revision !== revision || revision !== session.revision)
+    throw new CommandError("This STL is not for the approved revision.", 409);
+  if (data.byteLength < 84 || data.byteLength > 20_000_000) throw new CommandError("That is not a usable STL file.");
+  const triangles = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(80, true);
+  if (data.byteLength !== 84 + triangles * 50) throw new CommandError("Only binary STL files are accepted.");
+  const key = randomUUID();
+  session.artifact = { key, data, url: `/api/artifacts/${key}`, filename: approved.stl_file, revision,
+    sha256: createHash("sha256").update(data).digest("hex"), bytes: data.byteLength };
+  for (const wait of session.artifactWaiters.splice(0)) wait();
+  say({ role: "fik", text: "Here's your STL, checked and ready to print.",
+    card: { kind: "stl", revision, url: session.artifact.url, filename: session.artifact.filename, bytes: session.artifact.bytes } });
+  return artifactRef(session.artifact)!;
+}
+/** STL keys are random, so a download finds its file in whichever session made it. */
+export function artifactBytes(key: string) {
+  for (const s of [registry.local, ...registry.byId.values()]) if (s.artifact?.key === key) return s.artifact;
+  return null;
+}
+function waitForArtifact(ms: number) {
+  if (session.artifact?.revision === session.revision) return Promise.resolve();
+  return new Promise<void>(resolve => { const t = setTimeout(resolve, ms); session.artifactWaiters.push(() => { clearTimeout(t); resolve(); }); });
 }
 
 export const stlName = (design: Design) =>
@@ -101,6 +270,10 @@ export function recordBuild(build: Build) {
   if (build.revision === session.revision) {
     session.build = build;
     session.stage = build.error ? "idle" : "designed";
+    // Posted here, not in the command reply, so a design that waited for Studio still gets its card.
+    if (!build.error && session.design)
+      say({ role: "fik", text: builtText(session.design),
+        card: { kind: "checked", revision: build.revision, volume_mm3: Math.round(build.volume_mm3 ?? 0) } });
   }
   session.waiters.get(build.revision)?.(build);
   session.waiters.delete(build.revision);
@@ -143,8 +316,11 @@ async function startDesign(type: "design.requested" | "design.revised", design: 
   session.approved = null;
   session.order = null;
   session.rfq = null;
+  session.artifact = null;
   const revision = session.revision;
   const studio = studioOpen();
+  say({ role: "fik", text: type === "design.requested" ? "Here's the spec and a mock design. Building it live now."
+    : "Updated the spec and the mock design. Rebuilding it live.", card: { kind: "design", revision, design } });
   emit({ type, revision, design });
   if (!studio)
     return { revision, design, status: "waiting_for_studio",
@@ -224,6 +400,8 @@ export async function runCommand(type: string, args: Args) {
       const quantity = Math.max(1, Math.min(500, Math.round(Number(args.quantity) || 1)));
       const material = String(args.material || "PLA");
       if (args.route === "manufacture") {
+        await waitForArtifact(10_000);
+        const stl = session.artifact?.revision === approved.revision ? artifactRef(session.artifact) ?? undefined : undefined;
         const to = String(args.to || process.env.FIK_MANUFACTURER_EMAIL || "");
         const name = designTitle(design);
         session.rfq = {
@@ -246,11 +424,12 @@ export async function runCommand(type: string, args: Args) {
             "The Fik team (X26 hackathon)",
           ].filter((line, i, all) => line !== "" || all[i - 1] !== "").join("\n"),
           attachment: approved.stl_file,
+          stl,
         };
         session.stage = "rfq_drafted";
         emit({ type: "order.status", status: "Request for quote drafted for the manufacturer" });
         return { route: "manufacture", rfq: session.rfq,
-          next: "Send this email with your email integration, attaching the STL from the user's Downloads folder." };
+          next: "Send this email with your email integration and attach the STL file at attachment_path." };
       }
       const rate = MATERIALS[material.toLowerCase()] ?? MATERIALS.pla;
       const cm3 = (build.volume_mm3 ?? 0) / 1000;
@@ -268,13 +447,82 @@ export async function runCommand(type: string, args: Args) {
         session.order.status = status;
         session.order.history.push({ status, at: new Date().toISOString() });
         emit({ type: "order.status", status: `${status} · order ${id}`, order_id: id });
+        updateOrderCard(session.order);
       }, i * step));
       return { route: "3d_print", order: { id, material, quantity, ship_to, price_usd: price, lead_time_days: 3 },
         simulated: true, note: "Simulated print service for the demo; no money is charged." };
+    }
+    case "pair": {
+      if (!session.paired) say({ role: "fik", text: "VoiceOS is paired with this Studio. Tell it what you want to make." });
+      session.paired = true;
+      emit({ type: "paired" });
+      return { paired: true, hosted, pair_code: hosted ? session.pairCode : null, studio_connected: studioOpen(),
+        next: "Tell the user VoiceOS is connected to their Fik Studio page, then ask what they want to make." };
     }
     case "get_status":
       return snapshot();
     default:
       throw new CommandError(`Unknown command "${type}".`);
   }
+}
+
+const describeArgs = (args: Args) => Object.entries(args)
+  .filter(([k, v]) => !["brief", "recipe", "outline_mm", "holes", "title"].includes(k) && v !== undefined && v !== null && v !== "")
+  .map(([k, v]) => `${k.replace(/_(mm|deg)$/, "").replaceAll("_", " ")} ${v}${k.endsWith("_mm") ? " mm" : k.endsWith("_deg") ? "°" : ""}`)
+  .join(", ");
+
+/** What the user asked for, in words, for the chat. VoiceOS passes the brief it heard. */
+function userLine(type: string, args: Args): string | null {
+  const brief = typeof args.brief === "string" && args.brief.trim() ? args.brief.trim() : "";
+  switch (type) {
+    case "design_object": return brief || (args.recipe === "phone_stand" ? "Make a phone stand." : "Make an X26 lanyard badge.");
+    case "design_custom_part": return brief || `Design a ${String(args.title ?? "flat part").toLowerCase()}.`;
+    case "revise_design": {
+      if (brief) return brief;
+      if (args.recipe === "phone_stand" && session.design?.recipe === "lanyard_badge") return "Turn it into a phone stand.";
+      const changes = describeArgs(args);
+      return changes ? `Change it: ${changes}.` : "Change the design.";
+    }
+    case "approve_design": return "Looks good, approve it.";
+    case "fabricate": return args.route === "manufacture" ? "Get a quote to have it manufactured."
+      : `3D print ${Number(args.quantity) || 1}${args.material ? ` in ${args.material}` : ""}.`;
+    default: return null;
+  }
+}
+
+function fikLine(type: string, result: Record<string, unknown>): { text: string; card?: ChatCard } | null {
+  if (result.ok === false) return { text: `That shape can't be built yet: ${result.reason}` };
+  if (type === "approve_design")
+    return { text: `Approved revision ${result.revision}. Exporting the STL. Should we 3D print it or get a manufacturing quote?` };
+  if (type === "fabricate") {
+    if (result.route === "manufacture") return { text: "I drafted a request for quote with the STL.", card: { kind: "rfq", rfq: session.rfq! } };
+    const o = session.order!;
+    return { text: `Order ${o.id} placed with the simulated print service: $${o.price_usd.toFixed(2)}, about ${o.lead_time_days} business days. No money changes hands.`,
+      card: { kind: "order", order: { ...o, history: [...o.history] } } };
+  }
+  if (result.status === "built") return null;
+  if (result.status === "still_building") return { text: "Still building. Watch the live build." };
+  if (result.status === "waiting_for_studio") return { text: String(result.message) };
+  return null;
+}
+
+/** Runs a command and records both sides of it in the chat. */
+export async function handle(type: string, args: Args, via: "voiceos" | "typed" | "button") {
+  const line = userLine(type, args);
+  if (line) say({ role: "user", text: line, via });
+  try {
+    const result = (await runCommand(type, args)) as Record<string, unknown>;
+    const reply = line ? fikLine(type, result) : null;
+    if (reply) say({ role: "fik", ...reply });
+    return result;
+  } catch (error) {
+    if (line) say({ role: "fik", text: (error as Error).message });
+    throw error;
+  }
+}
+
+function builtText(d: Design) {
+  return d.recipe === "lanyard_badge" ? "Your X26 lanyard badge is built and checked. Want me to turn it into a phone stand with a charging-cable channel?"
+    : d.recipe === "phone_stand" ? "Your badge is now a phone stand. 60° or 70° viewing angle?"
+    : "Built and checked. Thicker or thinner, or a different hole size?";
 }

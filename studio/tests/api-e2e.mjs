@@ -30,8 +30,8 @@ page.on("pageerror", e => console.log("pageerror:", e.message));
 const coldBuild = page.waitForResponse(response => response.url() === `${base}/api/build-result` &&
   response.request().postDataJSON()?.revision === queued.revision, { timeout: 150000 });
 await page.goto(base);
-const caption = page.locator("main [role=status]");
-await page.locator("aside").getByText(/Checked:/).waitFor({ timeout: 150000 });
+const caption = page.locator("section[aria-label='Live build'] [role=status]");
+await page.getByText(/Checked:/).last().waitFor({ timeout: 150000 });
 assert((await coldBuild).ok(), "Studio accepted the queued revision's CAD report");
 const recovered = await command("get_status");
 assert(recovered.build?.revision === queued.revision && recovered.build.volume_mm3 > 0, "cold start builds the queued revision");
@@ -66,7 +66,10 @@ for (let i = 0; i < 40; i++) {
 }
 assert(status.order.history.map(h => h.status).join(" → ") === "Accepted by the print service → Printing → Shipped → Delivered", "order timeline ran to Delivered");
 assert((await caption.textContent())?.includes("Delivered"), "page caption shows the delivery");
-assert(await page.locator("nav li[data-state=current]").textContent() === "Shipped", "progress rail reached Shipped");
+assert(await page.locator("nav li[data-state=current]").textContent() === "Shipping", "progress rail reached Shipping");
+assert(await page.locator("ol li[data-done]").count() >= 4, "chat order card shows every timeline step done");
+await page.waitForTimeout(800);
+await page.screenshot({ path: "tests/out-api-order.png" });
 
 const rfq = await command("fabricate", { route: "manufacture", quantity: 500, material: "PLA", to: "maker@example.com" });
 assert(rfq.rfq.attachment === "X26-lanyard-stand.stl" && /500/.test(rfq.rfq.subject), "manufacture route drafts the request for quote");

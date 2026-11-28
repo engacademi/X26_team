@@ -2,7 +2,7 @@ import type { Profile } from "@/lib/profile";
 import styles from "./studio.module.css";
 
 /** 2D drawing of the profile with overall size and hole diameters, shown before the CAD build. */
-export default function MockDesign({ plan, leaving }: { plan: Profile; leaving: boolean }) {
+export default function MockDesign({ plan, leaving, inline = false }: { plan: Profile; leaving: boolean; inline?: boolean }) {
   const xs = plan.outline.map(p => p[0]), ys = plan.outline.map(p => p[1]);
   const minX = Math.min(...xs), minY = Math.min(...ys);
   const w = Math.max(...xs) - minX, h = Math.max(...ys) - minY;
@@ -14,7 +14,7 @@ export default function MockDesign({ plan, leaving }: { plan: Profile; leaving: 
   const fmt = (n: number) => (Math.round(n * 10) / 10).toString();
 
   return (
-    <div className={styles.mock} data-leaving={leaving || undefined} aria-label="Mock design">
+    <div className={inline ? styles.mockCard : styles.mock} data-leaving={leaving || undefined} aria-label="Mock design">
       <svg viewBox={`${minX - pad} ${minY - pad} ${w + pad * 2} ${h + pad * 2}`} role="img">
         <title>{`${plan.title}: ${fmt(w)} × ${fmt(h)} mm`}</title>
         <defs>

@@ -21,7 +21,7 @@ check(preview.schemaVersion === 1, "preview fixture schema version is v1");
 check(/^[a-z0-9]+(\.[a-z0-9-]+)+$/.test(manifest.id), "manifest id is reverse-DNS");
 check(manifest.summary?.length >= 1 && manifest.summary.length <= 140, "summary is 1-140 characters");
 
-const READ_ONLY = new Set(["get_status"]);
+const READ_ONLY = new Set(["get_status", "pair_studio"]); // no confirmation: they change no design or order
 const collectBinds = (node: unknown, out: string[] = []): string[] => {
   if (Array.isArray(node)) node.forEach(n => collectBinds(n, out));
   else if (node && typeof node === "object")

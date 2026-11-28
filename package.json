@@ -1,28 +1,15 @@
 {
-  "name": "fik-studio",
+  "name": "fik",
   "private": true,
   "version": "1.0.0",
+  "description": "Fik: describe an object to VoiceOS, watch it built in CAD, then print or manufacture it. The app lives in studio/.",
   "scripts": {
-    "demo:setup": "npm ci && npm ci --prefix voiceos-stand && npm run build && node scripts/setup.mjs",
-    "predev": "node scripts/setup.mjs && node scripts/setup-cad.mjs",
-    "dev": "next dev --hostname 127.0.0.1",
-    "prebuild": "node scripts/setup-cad.mjs",
-    "build": "next build",
-    "prestart": "node scripts/setup.mjs",
-    "start": "next start --hostname 127.0.0.1",
-    "test": "node --test tests/*.test.mjs",
+    "demo:setup": "npm ci --prefix studio && npm ci --prefix voiceos && node scripts/setup.mjs",
+    "dev": "node scripts/setup.mjs && npm run dev --prefix studio -- -p ${PORT:-3100}",
+    "build": "npm run build --prefix studio",
+    "start": "node scripts/setup.mjs && npm start --prefix studio -- -p ${PORT:-3100}",
+    "test": "npm test --prefix studio",
     "voiceos:key": "node scripts/setup.mjs --show-key"
   },
-  "dependencies": {
-    "next": "16.4.6",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0"
-  },
-  "engines": {
-    "node": ">=22"
-  },
-  "devDependencies": {
-    "esbuild": "^0.28.2",
-    "jszip": "^3.10.2"
-  }
+  "engines": { "node": ">=22" }
 }

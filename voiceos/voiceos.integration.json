@@ -37,9 +37,16 @@
     {
       "name": "FIK_API_URL",
       "title": "Fik Studio URL",
-      "description": "Where Fik Studio runs (npm run dev in studio/).",
+      "description": "Where Fik Studio runs: http://localhost:3100 for npm run dev in studio/, or https://x26team.vercel.app for the hosted Studio.",
       "type": "text",
       "default": "http://localhost:3100"
+    },
+    {
+      "name": "FIK_PAIR_CODE",
+      "title": "Studio pairing code",
+      "description": "Hosted Studio only: the 4-digit code shown in the page. You can also say it to pair.",
+      "type": "text",
+      "default": ""
     }
   ],
   "permissions": [
@@ -47,7 +54,8 @@
       "kind": "network",
       "domains": [
         "localhost",
-        "127.0.0.1"
+        "127.0.0.1",
+        "x26team.vercel.app"
       ]
     }
   ],
@@ -651,6 +659,23 @@
       "inputSchema": {
         "type": "object",
         "properties": {}
+      }
+    },
+    {
+      "name": "pair_studio",
+      "title": "Pair with Fik Studio",
+      "description": "Connect to the user's Fik Studio page when it runs on the hosted site (x26team.vercel.app). The page shows a 4-digit pairing code at the top left; call this with it when the user says something like 'pair Fik with code 4821', or when another Fik tool says VoiceOS must pair first. Later tools then drive that page. Not needed for a Studio running on this computer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The 4-digit pairing code shown in Fik Studio, as digits, for example 4821."
+          }
+        },
+        "required": [
+          "code"
+        ]
       }
     }
   ]
