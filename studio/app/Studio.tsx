@@ -5,6 +5,7 @@ import MockDesign from "./MockDesign";
 import { exportStl, playProfile, showAgentCursor, waitForSolid, type BuildResult, type SolidApi } from "@/lib/playback";
 import type { ChatCard, ChatEntry } from "./api/_lib/store";
 import styles from "./studio.module.css";
+import VisionLogo from "./VisionLogo";
 
 type FikEvent =
   | { type: "chat"; entry: ChatEntry }
@@ -201,7 +202,7 @@ export default function Studio() {
   return (
     <div className={styles.shell}>
       <nav className={styles.rail} aria-label="Progress">
-        <div className={styles.brand}><span className={styles.mark} aria-hidden="true" />Fik</div>
+        <VisionLogo className={styles.brand} />
         {pair.code && (
           <div className={styles.pair} data-paired={pair.paired || undefined}>
             <span className={styles.pairLabel}>{pair.paired ? "VoiceOS paired" : "Pairing code"}</span>

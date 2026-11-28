@@ -19,7 +19,7 @@ export default function MockDesign({ plan, leaving, inline = false }: { plan: Pr
         <title>{`${plan.title}: ${fmt(w)} × ${fmt(h)} mm`}</title>
         <defs>
           <pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse">
-            <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#24302b" strokeWidth={Math.max(w, h) * 0.002} />
+            <path d="M 10 0 L 0 0 0 10" fill="none" stroke="#1E2940" strokeWidth={Math.max(w, h) * 0.002} />
           </pattern>
         </defs>
         <rect x={minX - pad} y={minY - pad} width={w + pad * 2} height={h + pad * 2} fill="url(#grid)" />
