@@ -5,7 +5,8 @@ A VoiceOS Agent Mode integration (`local-mcp`, run with Bun). Each tool forwards
 | Tool | Card before it runs | What it does |
 | --- | --- | --- |
 | `design_object` | Yes | Starts a lanyard badge or phone stand and waits up to 22 s for Studio to build and check it |
-| `revise_design` | Yes, with the angle as an A/B select and a cable-channel toggle | Changes the design and rebuilds it |
+| `revise_design` | Yes, with the angle as an A/B select and a cable-channel toggle | Changes the design and rebuilds it. For a custom part it takes a new thickness, name, or a full replacement outline and holes. |
+| `design_custom_part` | Yes, with the name and thickness editable | Designs any other flat part from the description (outline and round holes), shows a 2D mock design, then builds and checks it. A shape that can't be built comes back as `ok: false` with a reason, and the agent fixes it and retries. |
 | `approve_design` | Yes | Freezes the revision; the page exports the STL |
 | `fabricate` | Yes, with editable route, quantity, material and address | `3d_print`: simulated quote and order with a shipping timeline. `manufacture`: a request-for-quote email for VoiceOS to send |
 | `get_status` | No | Current stage, revision and order |
@@ -42,6 +43,7 @@ A VoiceOS Agent Mode integration (`local-mcp`, run with Bun). Each tool forwards
 - "Make it 70 degrees."
 - "Looks good, approve it."
 - "3D print two in PETG and ship them to the venue." or "Get a quote to manufacture 500 and email it to the manufacturer."
+- Anything else flat: "Design me a keychain tag for X26 with a hole for the ring." or "I need an L bracket with two screw holes to hold up a small shelf."
 
 The 3D print service is simulated and charges nothing; the tool result and card say so. For the manufacture route, Fik drafts the email and VoiceOS sends it with your own email integration; attach the STL from the Download link in Studio.
 

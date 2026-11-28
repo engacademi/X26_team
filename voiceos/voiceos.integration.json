@@ -54,19 +54,22 @@
   "asr": {
     "vocabulary": [
       "Fik",
-      "X26",
-      "lanyard",
-      "phone stand",
-      "STL",
+      "PETG",
       "PLA",
-      "PETG"
+      "STL",
+      "X26",
+      "bracket",
+      "coaster",
+      "keychain",
+      "lanyard",
+      "phone stand"
     ]
   },
   "tools": [
     {
       "name": "design_object",
       "title": "Design in Fik",
-      "description": "Design a new physical object and build it live in CAD in Fik Studio. Use when the user describes something they want made, such as a lanyard badge for an event or a phone stand. Fik can make two things: lanyard_badge and phone_stand. Waits for the build and returns its measured result. After a badge is built, propose turning it into a phone stand with an angled back, a phone slot and a charging-cable channel.",
+      "description": "Design a new physical object and build it live in CAD in Fik Studio. Use when the user describes something they want made, such as a lanyard badge for an event or a phone stand. This tool makes two ready designs: lanyard_badge and phone_stand. For any other object, use design_custom_part. Waits for the build and returns its measured result. After a badge is built, propose turning it into a phone stand with an angled back, a phone slot and a charging-cable channel.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -154,23 +157,23 @@
               "visibleIf": "{{viewing_angle_deg}}",
               "options": [
                 {
-                  "label": "55\u00b0",
+                  "label": "55°",
                   "value": 55
                 },
                 {
-                  "label": "60\u00b0",
+                  "label": "60°",
                   "value": 60
                 },
                 {
-                  "label": "65\u00b0",
+                  "label": "65°",
                   "value": 65
                 },
                 {
-                  "label": "70\u00b0",
+                  "label": "70°",
                   "value": 70
                 },
                 {
-                  "label": "75\u00b0",
+                  "label": "75°",
                   "value": 75
                 }
               ]
@@ -196,9 +199,121 @@
       }
     },
     {
+      "name": "design_custom_part",
+      "title": "Design a custom part",
+      "description": "Design any flat object the user describes and build it live in CAD in Fik Studio: keychains, tags, coasters, brackets, signs, clips, plates, guitar picks. Use this when the request is not the X26 lanyard badge or phone stand. You are the designer: turn the description into one flat outline with optional round through holes, cut from sheet stock. Rules: all values in millimetres; origin at the bottom-left; list the closed outline once, in order around the shape, without repeating the first point and without edges crossing; at most 32 points; approximate curves and rounded corners with short straight segments (3 to 4 per corner); keep every hole at least 1 mm plus its radius away from every edge and from other holes. Typical sizes: keychain 40 to 60 mm long, coaster about 90 mm across, bracket 40 to 80 mm. Use 3 mm thickness unless the user says otherwise. The page first shows a 2D mock design, then builds the model step by step. If the result has ok false, fix the shape exactly as its reason says and call this tool again.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "type": "string",
+            "description": "The user's description of what they want, in their words."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short name for the part, for example 'X26 keychain tag'."
+          },
+          "size_summary": {
+            "type": "string",
+            "description": "One line shown to the user, for example '50 × 30 mm, 3 mm thick, one 5 mm ring hole'."
+          },
+          "outline_mm": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 3,
+            "maxItems": 32,
+            "description": "Closed outline as [x, y] points in mm, in order, first point not repeated."
+          },
+          "holes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x_mm": {
+                  "type": "number"
+                },
+                "y_mm": {
+                  "type": "number"
+                },
+                "diameter_mm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x_mm",
+                "y_mm",
+                "diameter_mm"
+              ]
+            },
+            "maxItems": 12,
+            "description": "Round through holes: centre x_mm, y_mm and diameter_mm. Empty list for none."
+          },
+          "thickness_mm": {
+            "type": "number",
+            "description": "Sheet thickness in mm, 1 to 20 (default 3)."
+          }
+        },
+        "required": [
+          "brief",
+          "title",
+          "outline_mm"
+        ]
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Design a custom part",
+          "children": [
+            {
+              "type": "text",
+              "text": "{{brief}}"
+            },
+            {
+              "type": "text",
+              "text": "{{size_summary}}"
+            },
+            {
+              "type": "textField",
+              "bind": "{{title}}",
+              "label": "Name"
+            },
+            {
+              "type": "textField",
+              "bind": "{{thickness_mm}}",
+              "label": "Thickness (mm)"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Draft and build it",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
       "name": "revise_design",
       "title": "Revise the design",
-      "description": "Change the current Fik design and rebuild it live. Use when the user wants to change it, answers an A/B question (for example 60 or 70 degrees, with or without a cable channel), or agrees to turn the badge into a phone stand (recipe phone_stand). Pass only the values that change. Offer the user one A/B choice at a time.",
+      "description": "Change the current Fik design and rebuild it live. Use when the user wants to change it, answers an A/B question (for example 60 or 70 degrees, with or without a cable channel), or agrees to turn the badge into a phone stand (recipe phone_stand). Pass only the values that change. Offer the user one A/B choice at a time. For a custom part, pass only what changes: thickness_mm, title, or a full replacement outline_mm and holes following the design_custom_part rules. If the result has ok false, fix the shape as its reason says and call again.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -210,9 +325,10 @@
             "type": "string",
             "enum": [
               "lanyard_badge",
-              "phone_stand"
+              "phone_stand",
+              "custom_part"
             ],
-            "description": "lanyard_badge for a badge or tag on a lanyard; phone_stand for a stand that holds a phone (it keeps a lanyard channel)."
+            "description": "lanyard_badge, phone_stand, or custom_part for a part designed with design_custom_part. Omit to keep the current kind."
           },
           "badge_width_mm": {
             "type": "number",
@@ -224,7 +340,7 @@
           },
           "thickness_mm": {
             "type": "number",
-            "description": "Badge thickness in mm, 2 to 5 (default 3). lanyard_badge only."
+            "description": "Thickness in mm: lanyard_badge 2 to 5, custom_part 1 to 20."
           },
           "device_thickness_mm": {
             "type": "number",
@@ -241,6 +357,48 @@
           "cable_channel": {
             "type": "boolean",
             "description": "Charging-cable channel through the base (default true). phone_stand only."
+          },
+          "title": {
+            "type": "string",
+            "description": "custom_part only: a new name for the part."
+          },
+          "outline_mm": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 3,
+            "maxItems": 32,
+            "description": "custom_part only: a full replacement outline, same rules as design_custom_part."
+          },
+          "holes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x_mm": {
+                  "type": "number"
+                },
+                "y_mm": {
+                  "type": "number"
+                },
+                "diameter_mm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x_mm",
+                "y_mm",
+                "diameter_mm"
+              ]
+            },
+            "maxItems": 12,
+            "description": "custom_part only: the full replacement list of holes."
           }
         },
         "required": [
@@ -285,23 +443,23 @@
               "visibleIf": "{{viewing_angle_deg}}",
               "options": [
                 {
-                  "label": "55\u00b0",
+                  "label": "55°",
                   "value": 55
                 },
                 {
-                  "label": "60\u00b0",
+                  "label": "60°",
                   "value": 60
                 },
                 {
-                  "label": "65\u00b0",
+                  "label": "65°",
                   "value": 65
                 },
                 {
-                  "label": "70\u00b0",
+                  "label": "70°",
                   "value": 70
                 },
                 {
-                  "label": "75\u00b0",
+                  "label": "75°",
                   "value": 75
                 }
               ]

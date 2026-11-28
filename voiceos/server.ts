@@ -32,18 +32,35 @@ async function command(type: string, args: Json = {}): Promise<Json> {
 
 /** keyValue caps: label 1-32, value 1-64 characters. */
 const cap = (pairs: [string, string][]) => pairs.slice(0, 5).map(([k, v]) => [k.slice(0, 32), (v || "-").slice(0, 64)] as [string, string]);
-const label = (recipe?: string) => (recipe === "phone_stand" ? "Lanyard phone stand" : "X26 lanyard badge");
+const label = (design?: Json) =>
+  design?.recipe === "custom_part" ? String(design.params?.title ?? "Custom part")
+  : design?.recipe === "phone_stand" ? "Lanyard phone stand" : "X26 lanyard badge";
 const pretty = (key: string, value: unknown) => {
   const name = key.replace(/_(mm|deg)$/, "").replaceAll("_", " ");
   const unit = key.endsWith("_mm") ? " mm" : key.endsWith("_deg") ? "°" : "";
   return [name[0].toUpperCase() + name.slice(1), `${value}${unit}`] as [string, string];
 };
 
+function customPairs(params: Json): [string, string][] {
+  const pts = (params.outline_mm ?? []) as number[][];
+  const w = Math.max(...pts.map(p => p[0])), h = Math.max(...pts.map(p => p[1]));
+  const holes = (params.holes ?? []) as Json[];
+  return [["Size", `${Math.round(w * 10) / 10} × ${Math.round(h * 10) / 10} mm`], ["Thickness", `${params.thickness_mm} mm`],
+    ["Holes", holes.length ? holes.map(x => `⌀${x.diameter_mm}`).join(", ") : "none"]];
+}
+
+/** A rejected shape: the agent reads the reason and retries; the user sees why. */
+const rejectedCard = (result: Json) => glanceResult([
+  { type: "header", icon: "warning", title: "Shape needs a fix", trailing: "Not built" },
+  { type: "text", text: String(result.reason).slice(0, 280) },
+]);
+
 function designCard(result: Json) {
-  const params = Object.entries(result.design?.params ?? {}).slice(0, 4).map(([k, v]) => pretty(k, v));
+  const params = result.design?.recipe === "custom_part" ? customPairs(result.design.params)
+    : Object.entries(result.design?.params ?? {}).slice(0, 4).map(([k, v]) => pretty(k, v));
   const status = result.status === "built" ? `Built · rev ${result.revision}` : result.status === "still_building" ? "Building…" : "Waiting for Studio";
   const blocks: Array<Record<string, unknown> & { type: string }> = [
-    { type: "header", icon: "sparkle", title: label(result.design?.recipe), trailing: status },
+    { type: "header", icon: "sparkle", title: label(result.design), trailing: status },
     { type: "keyValue", pairs: cap(params) },
   ];
   if (result.volume_mm3) blocks.push({ type: "badges", items: [{ text: `${(result.volume_mm3 / 1000).toFixed(1)} cm³ checked`, tone: "good" }] });
@@ -77,12 +94,47 @@ server.registerTool("design_object", {
   return jsonResult({ ...result, ...glanceResult(designCard(result)) });
 });
 
+const point = z.array(z.coerce.number()).length(2);
+const hole = z.object({ x_mm: z.coerce.number(), y_mm: z.coerce.number(), diameter_mm: z.coerce.number() });
+const customShape = {
+  title: z.string().describe("Short name for the part, for example 'X26 keychain tag'."),
+  outline_mm: z.array(point).min(3).max(32).describe("Closed outline as [x, y] points in mm, in order, first point not repeated."),
+  holes: z.array(hole).max(12).describe("Round through holes: centre x_mm, y_mm and diameter_mm. Empty list for none."),
+};
+
+server.registerTool("design_custom_part", {
+  title: "Design a custom part",
+  description: describe("design_custom_part"),
+  inputSchema: {
+    brief: z.string().describe("The user's description of what they want, in their words."),
+    title: customShape.title,
+    size_summary: z.string().optional().describe("One line shown to the user, for example '50 × 30 mm, 3 mm thick, one 5 mm ring hole'."),
+    outline_mm: customShape.outline_mm,
+    holes: customShape.holes.optional(),
+    thickness_mm: num("Sheet thickness in mm, 1 to 20 (default 3)."),
+  },
+}, async args => {
+  const result = await command("design_custom_part", args);
+  if (result.ok === false) return jsonResult({ ...result, ...rejectedCard(result) });
+  return jsonResult({ ...result, ...glanceResult(designCard(result)) });
+});
+
 server.registerTool("revise_design", {
   title: "Revise the design",
   description: describe("revise_design"),
-  inputSchema: { change_summary: z.string().describe("One short sentence describing the change, shown to the user."), ...designShape, recipe: designShape.recipe.optional() },
+  inputSchema: {
+    change_summary: z.string().describe("One short sentence describing the change, shown to the user."),
+    ...designShape,
+    recipe: z.enum(["lanyard_badge", "phone_stand", "custom_part"]).optional()
+      .describe("lanyard_badge, phone_stand, or custom_part for a part designed with design_custom_part. Omit to keep the current kind."),
+    thickness_mm: num("Thickness in mm: lanyard_badge 2 to 5, custom_part 1 to 20."),
+    title: customShape.title.optional().describe("custom_part only: a new name for the part."),
+    outline_mm: customShape.outline_mm.optional().describe("custom_part only: a full replacement outline, same rules as design_custom_part."),
+    holes: customShape.holes.optional().describe("custom_part only: the full replacement list of holes."),
+  },
 }, async args => {
   const result = await command("revise_design", args);
+  if (result.ok === false) return jsonResult({ ...result, ...rejectedCard(result) });
   return jsonResult({ ...result, ...glanceResult(designCard(result)) });
 });
 
@@ -134,7 +186,7 @@ server.registerTool("get_status", {
   if (s.rfq) pairs.push(["Quote request", s.rfq.subject]);
   pairs.push(["Studio", s.studio_connected ? "Open" : "Not open"]);
   return jsonResult({ ...s, ...glanceResult([
-    { type: "header", icon: "list", title: s.design ? label(s.design.recipe) : "Fik", trailing: s.stage },
+    { type: "header", icon: "list", title: s.design ? label(s.design) : "Fik", trailing: s.stage },
     { type: "keyValue", pairs: cap(pairs) },
   ]) });
 });
