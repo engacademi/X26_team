@@ -55,8 +55,8 @@ const app = Bun.spawn(
 );
 const client = new Client({ name: "fik-rehearsal", version: "1.0.0" });
 const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: ["server.ts"],
+  command: "node",
+  args: ["--experimental-strip-types", "server.ts"],
   cwd: here,
   env: { ...process.env, FIK_PORT: String(port), FIK_DEV_TOKEN: key } as Record<
     string,

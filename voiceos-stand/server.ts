@@ -7,9 +7,19 @@ import {
 import Ajv from "ajv";
 import { createHash } from "node:crypto";
 import { mkdtemp, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import manifest from "./voiceos.integration.json";
+import manifest from "./voiceos.integration.json" with { type: "json" };
+
+function demoKey() {
+  if (process.env.FIK_DEV_TOKEN) return process.env.FIK_DEV_TOKEN;
+  try {
+    return parseEnv(readFileSync(new URL("../.env.local", import.meta.url), "utf8")).FIK_DEV_TOKEN;
+  } catch { return undefined; }
+}
+const token = demoKey();
 
 const port = Number(process.env.FIK_PORT || 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -36,15 +46,15 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 }));
 
 async function callStudio(path: string, options: RequestInit = {}) {
-  if (!process.env.FIK_DEV_TOKEN)
-    throw Error("Set the Fik demo key in VoiceOS.");
+  if (!token)
+    throw Error("Run npm run demo:setup in the repository or set FIK_DEV_TOKEN before starting the integration.");
   const res = await fetch(new URL(path, origin), {
     ...options,
     redirect: "error",
     signal: AbortSignal.timeout(24500),
     headers: {
       ...options.headers,
-      Authorization: "Bearer " + process.env.FIK_DEV_TOKEN,
+      Authorization: "Bearer " + token,
     },
   });
   if (!res.ok) {

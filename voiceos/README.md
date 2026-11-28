@@ -32,7 +32,7 @@ A VoiceOS Agent Mode integration (`local-mcp`, run with Bun). Each tool forwards
    FIK_DEV_TOKEN=<your token> bun verify.ts
    ```
 
-3. In VoiceOS, open **Settings → Agent Mode → Integrations → Install from folder** and choose this `voiceos/` folder. When asked, paste the same dev token into **Fik dev token**. Leave **Fik Studio URL** as `http://localhost:3100` unless Studio runs elsewhere.
+3. From the repository root, run `node -p "'node --experimental-strip-types ' + JSON.stringify(require('node:path').resolve('voiceos/server.ts'))"` with Node.js 22.12 or later. Paste the printed command into **Create** in VoiceOS Integrations. The bridge reads the token from `studio/.env.local` and connects to port 3100. On versions with **Install from folder**, choose `voiceos/` and enter the same token in **Fik dev token**.
 
 4. After editing `server.ts` or the manifest, press **Reload** on the integration.
 

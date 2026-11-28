@@ -72,6 +72,12 @@ const triangles = bytes.readUInt32LE(80);
 assert(bytes.length === 84 + triangles * 50, `page exported ${download.suggestedFilename()} (${triangles} triangles)`);
 
 const beforeRejection = await command("get_status");
+const report = body => fetch(`${base}/api/build-result`, {
+  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+});
+assert((await report(beforeRejection.build)).ok, "retrying the finished CAD report succeeds");
+assert((await report({ ...beforeRejection.build, design: keychain.design })).status === 409,
+  "reports for a different shape cannot replace the same revision");
 const star = [0, 2, 4, 1, 3].map(i => {
   const a = (Math.PI * 2 * i) / 5 + Math.PI / 2;
   return [40 + 40 * Math.cos(a), 40 + 40 * Math.sin(a)];
@@ -79,17 +85,21 @@ const star = [0, 2, 4, 1, 3].map(i => {
 const rejected = await command("design_custom_part", { brief: "A star", title: "Star", outline_mm: star });
 assert(rejected.ok === false && /crosses itself/.test(rejected.reason), `invalid star rejected: "${rejected.reason}"`);
 const status = await command("get_status");
-assert(status.design.params.title === "L bracket" && status.brief === beforeRejection.brief &&
+assert(status.stage === "approved" && status.design.params.title === "L bracket" && status.brief === beforeRejection.brief &&
   status.revision === beforeRejection.revision, "a rejected shape preserves the approved design, brief and revision");
 
+await page.reload();
 await page.getByText("Controls without voice", { exact: true }).click();
-await page.getByRole("button", { name: "Custom part: keychain tag" }).click();
-await page.waitForFunction(async previous => {
-  const current = await (await fetch("/api/session")).json();
-  return current.revision > previous && current.stage === "designed";
-}, status.revision, { timeout: 90000 });
+const [manualReport] = await Promise.all([
+  page.waitForResponse(response => response.url() === `${base}/api/build-result` &&
+    response.request().method() === "POST" &&
+    response.request().postDataJSON().revision === status.revision + 1, { timeout: 90000 }),
+  page.getByRole("button", { name: "Custom part: keychain tag" }).click(),
+]);
+assert(manualReport.ok(), "Studio accepted the manual revision's CAD report");
 const fresh = await command("get_status");
-assert(fresh.approved === null && fresh.design.params.title === "X26 keychain tag", "a manual build clears approval of the previous voice revision");
+assert(fresh.revision === status.revision + 1 && fresh.stage === "designed" &&
+  fresh.approved === null && fresh.design.params.title === "X26 keychain tag", "a manual build clears approval of the previous voice revision");
 
 await browser.close();
 console.log("\nCustom part flow passed");

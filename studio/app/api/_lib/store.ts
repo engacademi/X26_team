@@ -82,6 +82,12 @@ function waitForBuild(revision: number, ms: number): Promise<Build | null> {
 }
 
 export function recordBuild(build: Build) {
+  if (build.revision === session.revision) {
+    if (build.design && JSON.stringify(normalize(build.design)) !== JSON.stringify(session.design))
+      throw new CommandError("This revision belongs to a different design.", 409);
+    // Several open tabs can finish the same job. A late report must preserve approval and order state.
+    if (session.build && !session.build.error) return;
+  }
   if (build.revision > session.revision && build.design) {
     // A build started from the page's own buttons moves the session forward too.
     const design = normalize(build.design);

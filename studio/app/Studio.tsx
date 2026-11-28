@@ -90,8 +90,11 @@ export default function Studio() {
         setResult(built); setStage("Designed");
         narrate(next.recipe === "lanyard_badge" ? "Your X26 lanyard badge is ready."
           : next.recipe === "phone_stand" ? "Your badge is now a phone stand." : `${designTitle(next)} is ready.`);
-        if (api) await fetch(`${api}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ revision: rev, design: next, ...built }) }).catch(() => {});
+        if (api) {
+          const report = await fetch(`${api}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ revision: rev, design: next, ...built }) });
+          if (!report.ok) setError((await report.json()).error ?? "Studio could not save the build.");
+        }
       } catch (e) {
         setMock(null); setError((e as Error).message); setStage("Described");
         if (api) await fetch(`${api}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
@@ -140,7 +143,15 @@ export default function Studio() {
   }, [ready]);
 
   const stand = design?.recipe === "phone_stand" ? design.params : null;
-  const local = (d: { recipe: string; params?: Record<string, unknown> }) => build(d, revision + 1);
+  const local = async (d: { recipe: string; params?: Record<string, unknown> }) => {
+    if (!api) return build(d, revision + 1);
+    try {
+      const response = await fetch(`${api}/api/session`, { cache: "no-store" });
+      if (!response.ok) throw Error("Could not read the current Studio revision.");
+      const current = await response.json();
+      build(d, Math.max(revision, current.revision) + 1);
+    } catch (e) { setError((e as Error).message); }
+  };
 
   return (
     <div className={styles.shell}>

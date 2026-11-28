@@ -27,9 +27,12 @@ assert(["waiting_for_studio", "still_building"].includes(queued.status), "accept
 const browser = await chromium.launch({ channel: "chromium", args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-compositing"] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on("pageerror", e => console.log("pageerror:", e.message));
+const coldBuild = page.waitForResponse(response => response.url() === `${base}/api/build-result` &&
+  response.request().postDataJSON()?.revision === queued.revision, { timeout: 150000 });
 await page.goto(base);
 const caption = page.locator("main [role=status]");
 await page.locator("aside").getByText(/Checked:/).waitFor({ timeout: 150000 });
+assert((await coldBuild).ok(), "Studio accepted the queued revision's CAD report");
 const recovered = await command("get_status");
 assert(recovered.build?.revision === queued.revision && recovered.build.volume_mm3 > 0, "cold start builds the queued revision");
 for (let i = 0; i < 50 && !(await command("get_status")).studio_connected; i++) await page.waitForTimeout(200);
