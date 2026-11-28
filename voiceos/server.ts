@@ -149,6 +149,15 @@ server.registerTool("design_custom_part", {
   return jsonResult({ ...result, ...glanceResult(designCard(result)) });
 });
 
+// Lettering and preview colour, for any design. Colours are names (black, red, terminal red, vision blue) or hex.
+const styleShape = {
+  text: z.string().optional().describe("Raised lettering on the top face, up to 24 characters, for example 'TERMINAL X26'. Pass 'none' to remove it. TERMINAL text defaults to a black body with red lettering."),
+  text_height_mm: num("Letter height in mm, 3 to 20. Omit to fit the text to the part."),
+  color: z.string().optional().describe("Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code."),
+  body_color: z.string().optional().describe("Colour for the base part only, keeping the lettering colour."),
+  text_color: z.string().optional().describe("Colour for the lettering only."),
+};
+
 server.registerTool("revise_design", {
   title: "Revise the design",
   description: describe("revise_design"),
@@ -161,6 +170,7 @@ server.registerTool("revise_design", {
     title: customShape.title.optional().describe("custom_part only: a new name for the part."),
     outline_mm: customShape.outline_mm.optional().describe("custom_part only: a full replacement outline, same rules as design_custom_part."),
     holes: customShape.holes.optional().describe("custom_part only: the full replacement list of holes."),
+    ...styleShape,
   },
 }, async args => {
   const result = await command("revise_design", args);

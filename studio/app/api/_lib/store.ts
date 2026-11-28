@@ -3,7 +3,7 @@
 // one by its pairing code.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { badgeDefaults, designTitle, normalize, type Design } from "@/lib/recipes";
+import { badgeDefaults, decorOf, designTitle, normalize, type Design } from "@/lib/recipes";
 
 /** One line in the Vision to Reality chat. Cards carry the structured part of a reply. */
 export type ChatCard =
@@ -291,8 +291,29 @@ const RECIPE_PARAMS = {
   phone_stand: ["device_thickness_mm", "viewing_angle_deg", "stand_width_mm", "cable_channel"],
 } as const;
 
+const DECOR_KEYS = ["text", "text_height_mm", "body_color", "text_color"] as const;
+
+/** Text and colour from a command. `color` alone colours the whole design, lettering included. */
+function pickDecor(args: Args) {
+  const decor: Record<string, unknown> = {};
+  const given = (v: unknown) => v !== undefined && v !== null && v !== "";
+  if (given(args.color)) { decor.body_color = args.color; decor.text_color = args.color; }
+  for (const key of DECOR_KEYS) if (given(args[key])) decor[key] = args[key];
+  return decor;
+}
+
+/** Shape errors and decor errors are normal results the agent fixes and retries. */
+function tryNormalize(design: { recipe: string; params: Record<string, unknown> }): Design | { ok: false; reason: string; next: string } {
+  try {
+    return normalize(design);
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message,
+      next: "Fix it as the reason says and call the tool again. Ask the user only if the fix changes what they asked for." };
+  }
+}
+
 function pickParams(recipe: keyof typeof RECIPE_PARAMS, args: Args) {
-  const params: Record<string, unknown> = {};
+  const params: Record<string, unknown> = { ...pickDecor(args) };
   for (const key of RECIPE_PARAMS[recipe]) {
     const value = args[key];
     if (value === undefined || value === null || value === "") continue;
@@ -351,7 +372,7 @@ const MATERIALS: Record<string, number> = { pla: 0.12, petg: 0.15, resin: 0.3 };
 export async function runCommand(type: string, args: Args) {
   switch (type) {
     case "design_custom_part": {
-      const design = tryCustom({ title: args.title, outline_mm: args.outline_mm, holes: args.holes, thickness_mm: args.thickness_mm });
+      const design = tryCustom({ title: args.title, outline_mm: args.outline_mm, holes: args.holes, thickness_mm: args.thickness_mm, ...pickDecor(args) });
       if ("ok" in design) return design;
       session.brief = typeof args.brief === "string" ? args.brief : "";
       return { ok: true, ...(await startDesign("design.requested", design)) };
@@ -361,7 +382,9 @@ export async function runCommand(type: string, args: Args) {
       if (recipe !== "lanyard_badge" && recipe !== "phone_stand")
         throw new CommandError(`Fik can make a lanyard_badge or a phone_stand, not "${recipe}".`);
       session.brief = typeof args.brief === "string" ? args.brief : "";
-      return startDesign("design.requested", normalize({ recipe, params: pickParams(recipe, args) }));
+      const design = tryNormalize({ recipe, params: pickParams(recipe, args) });
+      if ("ok" in design) return design;
+      return { ok: true, ...(await startDesign("design.requested", design)) };
     }
     case "revise_design": {
       const current = session.design;
@@ -369,6 +392,7 @@ export async function runCommand(type: string, args: Args) {
         const base = current?.recipe === "custom_part" ? current.params : undefined;
         const pick = (key: string, fallback: unknown) => (args[key] === undefined || args[key] === null || args[key] === "" ? fallback : args[key]);
         const design = tryCustom({
+          ...(current ? decorOf(current) : {}), ...pickDecor(args),
           title: pick("title", base?.title), outline_mm: pick("outline_mm", base?.outline_mm),
           holes: pick("holes", base?.holes ?? []), thickness_mm: pick("thickness_mm", base?.thickness_mm),
         });
@@ -378,10 +402,12 @@ export async function runCommand(type: string, args: Args) {
       const recipe = (args.recipe as string) || current?.recipe || "lanyard_badge";
       if (recipe !== "lanyard_badge" && recipe !== "phone_stand")
         throw new CommandError(`Fik can make a lanyard_badge or a phone_stand, not "${recipe}".`);
-      const base: Record<string, unknown> = current?.recipe === recipe ? { ...current.params } : {};
+      const base: Record<string, unknown> = current?.recipe === recipe ? { ...current.params } : current ? decorOf(current) : {};
       if (recipe === "phone_stand" && current?.recipe === "lanyard_badge")
         base.stand_width_mm = current.params.badge_width_mm ?? badgeDefaults.badge_width_mm;
-      return startDesign("design.revised", normalize({ recipe, params: { ...base, ...pickParams(recipe, args) } }));
+      const design = tryNormalize({ recipe, params: { ...base, ...pickParams(recipe, args) } });
+      if ("ok" in design) return design;
+      return { ok: true, ...(await startDesign("design.revised", design)) };
     }
     case "approve_design": {
       const { design, build } = session;
@@ -467,7 +493,7 @@ export async function runCommand(type: string, args: Args) {
 }
 
 const describeArgs = (args: Args) => Object.entries(args)
-  .filter(([k, v]) => !["brief", "recipe", "outline_mm", "holes", "title"].includes(k) && v !== undefined && v !== null && v !== "")
+  .filter(([k, v]) => !["brief", "recipe", "outline_mm", "holes", "title", "change_summary"].includes(k) && v !== undefined && v !== null && v !== "")
   .map(([k, v]) => `${k.replace(/_(mm|deg)$/, "").replaceAll("_", " ")} ${v}${k.endsWith("_mm") ? " mm" : k.endsWith("_deg") ? "°" : ""}`)
   .join(", ");
 
@@ -480,6 +506,8 @@ function userLine(type: string, args: Args): string | null {
     case "revise_design": {
       if (brief) return brief;
       if (args.recipe === "phone_stand" && session.design?.recipe === "lanyard_badge") return "Turn it into a phone stand.";
+      if (typeof args.change_summary === "string" && args.change_summary.trim()) return args.change_summary.trim();
+      if (typeof args.text === "string" && args.text.trim()) return `Put ${args.text.trim()} on it.`;
       const changes = describeArgs(args);
       return changes ? `Change it: ${changes}.` : "Change the design.";
     }
