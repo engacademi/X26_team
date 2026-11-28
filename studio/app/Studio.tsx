@@ -8,6 +8,7 @@ import { applyColors, exportStl, playProfile, showAgentCursor, waitForSolid, typ
 import type { ChatCard, ChatEntry } from "./api/_lib/store";
 import styles from "./studio.module.css";
 import VisionLogo from "./VisionLogo";
+import DemoVideo from "./DemoVideo";
 
 type FikEvent =
   | { type: "chat"; entry: ChatEntry }
@@ -259,6 +260,7 @@ export default function Studio() {
           ))}
         </ol>
         <div className={styles.settingsWrap}>
+          <DemoVideo />
           <button className={styles.ghost} aria-expanded={settings} onClick={() => setSettings(o => !o)}>Settings</button>
           {settings && (
             <div className={styles.menu} role="dialog" aria-label="Settings">
