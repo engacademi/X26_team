@@ -10,6 +10,7 @@ const paths = [
   "/",
   "/_next/:path*",
   "/favicon.ico",
+  "/icon.svg",
   "/solidcraft/:path*",
   "/api/session",
   "/api/events",
