@@ -1,111 +1,128 @@
-# Fik technical implementation plan
+# Fik hackathon build plan
 
-## Where Fik belongs
+Fik turns a spoken description of a physical object into a real CAD model that the audience watches being built on screen. The user approves it by voice, then sends it to a 3D print service or to a manufacturer. Everything here targets one deliverable: a working demo recorded on video and submitted by **4:00 PM on 28 November 2026**.
 
-Add **Fik Studio** as a section of EngAcademi’s existing Project Workspace at the proposed route `/community/projects/[slug]/workspace/fik`. Someone returning a week after approving a part should land on the same design, files, order and delivery history. Project Workspace already has project identity, membership, files, notes, activity and timeline sections. Register the section in the server allowlist and workspace navigation, then render it through the existing persistent workspace shell. Enforce membership and action permissions on the server for every read, stream and write. [Workspace route](https://github.com/engacademi/engacademi_web/blob/ccccb17/_front/engacademy-fe/app/community/projects/%5Bslug%5D/workspace/%5Bsection%5D/page.tsx) · [Workspace shell](https://github.com/engacademi/engacademi_web/blob/ccccb17/_front/engacademy-fe/app/components/community/ProjectWorkspaceRoute.tsx)
+Fik is a standalone web app in this repository. It does not depend on EngAcademi, Leaf or the Project Workspace.
 
-| Candidate | What it already contributes | Role in Fik |
+## The demo in one paragraph
+
+The presenter says to VoiceOS: "I want a phone stand for my desk. My phone is 9 millimeters thick in its case, I want it at about 65 degrees, and put the X26 logo on it." The Fik page, open full screen, starts drawing: a caption reads "Sketching the side profile", the outline appears in the CAD canvas, then "Extruding 90 mm" as the solid grows. VoiceOS shows a card with two choices, "60° or 70°?" and "Add a cable slot?", and each answer rebuilds the stand live. The presenter says "Looks good, approve it." Fik exports an STL. VoiceOS asks whether to 3D print it or have it manufactured. Choosing 3D print returns a quote and a delivery timeline that moves from accepted to printing to shipped. Choosing manufacture has VoiceOS email a request for quote, with the STL attached, to a manufacturer contact (a teammate's inbox in the video).
+
+## How the plan maps to the rubric
+
+| Criterion (points) | What earns it | Risk and mitigation |
 | --- | --- | --- |
-| Project Workspace | Project-scoped navigation, members, notes and files | Home for the full lifecycle, from the first brief through delivery |
-| Mechanical Canvas | CADCraft drawing and SolidCraft modeling in an existing editor | Open the exact design revision for inspection or manual editing, then return its checkpoint to Studio |
-| Leaf | Design-intent schemas, plate profiles, CAD checks and export evidence | Reuse its working engineering components. Its conversational entry would duplicate the VoiceOS interaction, and its broader CAD preflight still needs qualification |
-| X26_team | Team repository initialized with a readme | Home for the independent Fik service, desktop bridge, shared contracts and development fixtures |
+| Technical complexity and execution (30) | A real voice agent drives a real CAD engine. The model is editable geometry with a real STL export, built and changed by voice. | Live generation can fail on camera. Parameters fill a hand-written recipe instead of free-form CAD commands, and a recorded known-good run is the fallback. |
+| Impact and usefulness (25) | Custom-fit objects for people who cannot use CAD software. The demo object uses real measurements of the presenter's phone. | Branded merchandise alone reads as a gimmick, so the pitch leads with fit and accessibility and treats the X26 logo as a detail. |
+| Innovation and creativity (20) | Most text-to-3D tools return a mesh you cannot edit. Fik builds a parametric CAD model step by step and lets you steer it with A/B questions. | Low if the live build stays visible. Keep the CAD canvas as the largest thing on screen. |
+| Design and user experience (15) | One screen, voice first, a caption for every build step, a stage rail showing where the order is. | A text box remains as a quiet fallback for every voice action. |
+| Pitch (10) | Handled by the team. The demo video carries most of it. | Record by 3:40 at the latest. |
 
-Reference baseline for EngAcademi is main at `ccccb170`. The proof of concept below uses a mounting plate because the inspected code includes this geometry. Broader parts enter the same flow as additional CAD capabilities qualify. [Mechanical Canvas](https://github.com/engacademi/engacademi_web/blob/ccccb17/_front/engacademy-fe/app/explore/mechanical/tools/canvas/page.tsx) · [CAD execution notes](https://github.com/engacademi/engacademi_web/blob/ccccb17/docs/leaf/CAD_EXECUTION.md) · [X26_team](https://github.com/engacademi/X26_team)
-
-## Runtime architecture
+## Architecture
 
 ```text
-User speaks → VoiceOS desktop Agent Mode → local Fik MCP server (stdio)
-                                                ↓ authenticated HTTPS
-Fik Studio → EngAcademi same-origin API proxy → Fik command API
-                                                    ↓
-                                        PostgreSQL state + events + jobs
-                                          ↓                       ↓
-                      authenticated project event stream       durable workers
-                             ↓                              ↙      ↓       ↘
-                    browser scene and tracker         design/docs   CAD    suppliers/carriers
-                                                                   ↑             ↓
-                                                    EngAcademi adapter    verified callbacks
+Presenter speaks
+      |
+VoiceOS desktop Agent Mode  (fills tool arguments from speech)
+      |  stdio
+Fik VoiceOS integration     voiceos/  (local-mcp, bun)
+      |  HTTP + dev token
+Fik web app API             Next.js route handlers, in-memory session store
+      |  server-sent events
+Fik page in the browser     SolidCraft canvas + captions + stage rail
+      |
+SolidCraft (window.solidcraft)  builds, inspects and exports the model
 ```
 
-**Desktop pairing.** The user signs into a project, opens Fik Studio and selects Connect VoiceOS. Register the packaged Fik executable in VoiceOS Settings → Integrations → Custom Integrations. For first use, have the bridge open a short-lived browser pairing request. Show the project and device to the user, bind the approved device to their EngAcademi identity and scope, then keep the refresh credential in the OS credential store. Support revocation and explicit project switching. The bridge takes the utterance supplied to a tool and returns the accepted revision, the next question or a link. Its only network dependency is outbound HTTPS. The first visible event starts at tool receipt. Word-by-word voice activity would require a separately verified desktop signal. [VoiceOS custom MCP guide](https://www.voiceos.com/guide/build-mcp-integration)
+Everything runs on one Mac on localhost. The demo is a recorded video, so there is no deployment, database or login. The VoiceOS integration authenticates with one shared dev token declared as an `apiKey` field in its manifest; VoiceOS passes it to the server as an environment variable.
 
-**Services.** Use a TypeScript stdio bridge, a FastAPI service and worker, PostgreSQL, and project-scoped object storage. Reuse the existing Next.js shell and mechanical editor. The EngAcademi backend exchanges an authenticated project session for a short-lived Fik service assertion. Both desktop and web commands resolve to the same user and project authorization rules. Fik owns design revisions, jobs, orders and shipment checkpoints. EngAcademi owns project membership and project files. Note-taking apps receive selected projections of that state. The workflow continues after the desktop or browser closes.
+VoiceOS's own agent turns speech into tool arguments that match each tool's JSON Schema. The web app validates and clamps them. Fik makes no separate LLM call, so it needs no model API key.
 
-## Product workflow
+## The CAD tool
 
-| Step | What the user sees | What the implementation does |
-| --- | --- | --- |
-| 1. Speak | “Make a mounting plate, 80 by 50 by 4 millimeters, with four 4-millimeter holes.” The brief appears in the project. VoiceOS asks for the missing hole-center inset. | Persist the utterance and source turn. Extract typed values with units and link each to the relevant phrase. Keep missing dimensions unresolved. Read back critical dimensions and record corrections. |
-| 2. Develop the design | Requirements appear in the design panel as they settle. The chosen notebook receives the same revision. | A server-side OpenAI Responses API worker proposes structured requirements, dimensions, material, quantity, constraints, assumptions, open questions, BOM and acceptance checks. Validate the schema and physical relationships in code. Preserve user-supplied values on regeneration. Commit coherent sections and queue document sync. [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs) |
-| 3. Review mockups | The user sees alternative views, can say “use B, move the holes inward,” and can approve the revised concept. | Generate concept images from the brief. Place dimension overlays from the spec, keeping illustrative images distinct from measured geometry. Store each asset against the spec revision. Record the user's approval of a specific concept and revision before CAD starts. |
-| 4. Build CAD | A drawing becomes an editable solid. Selecting a dimension highlights its source requirement. The user can open the Mechanical Canvas and save a revision. | Convert approved parameters into a supported CAD profile. Start with a rectangular extrusion and four circular through-holes. Rebuild, reopen and measure the native model. Store the editable file, drawing, check report and export hashes. Unsupported features go to an editable design task with the missing capability named. |
-| 5. Choose production | The user compares self-print, nearby shop pickup and online manufacture by process, material, total cost, lead time and distance. | Match dimensions, material and quantity to printer capacity or supplier capability. Use a postal code and radius for local search. Treat search results as leads. Label estimates, requested quotes and binding quotes separately. For a shop without an API, generate a reviewable request for quotation and record its response. [Places Text Search](https://developers.google.com/maps/documentation/places/web-service/text-search) |
-| 6. Produce and track | The chosen route displays order accepted, fabrication, ready for pickup or shipped, and delivered. Each update identifies its source and time. | Bind order confirmation to vendor, file hash, quantity, total, currency, delivery choice and quote expiry. Create the order once. Ingest supplier milestones independently from carrier scans. Support manual, attributed updates for a local shop and completion without shipping for pickup or self-print. Mirror milestones to the selected document. [EasyPost tracking](https://docs.easypost.com/docs/trackers) |
+Fik embeds **SolidCraft**, the open-source browser CAD app ([tangency-labs/solidcraft](https://github.com/tangency-labs/solidcraft)), in an iframe and drives it through its `window.solidcraft` API (`request` and `execute`). The stock web release exposes this API; EngAcademi's patch only rebrands it. Commands the inspected EngAcademi code already uses include `sketch.create`, `sketch.insert_dxf`, `sketch.finish`, `solid.extrude`, `document.inspect` and `document.export`.
 
-**Document destinations.** Implement one `DocumentAdapter.sync(projectId, revision, changedSections)` interface. Start with Notion and persist the destination page and managed block IDs. Offer Word as a Fik-managed, versioned DOCX in OneDrive, and Excel as managed Requirements, BOM and Tracker tables. Generate a new Word revision on external edits to preserve user work. Batch Excel range updates under delegated authorization. Coalesce changes, persist the last synced revision, and show pending, synced or reconnect-required next to the document link. A sync failure leaves the design session usable. [Microsoft Graph file upload](https://learn.microsoft.com/en-us/graph/api/driveitem-put-content) · [Excel range updates](https://learn.microsoft.com/en-us/graph/api/range-update?view=graph-rest-1.0)
+The phone stand is a **recipe**: code that turns a small parameter set into a fixed command sequence. The core shape is one side-profile polygon (base, lip and angled back) extruded across the stand's width. EngAcademi already runs that same sketch-and-extrude path reliably.
 
-**CAD to manufacturing handoff.** The interactive editor exposes neutral export choices including STEP, STL and 3MF. The inspected Leaf server export packages a saved native checkpoint and review evidence and explicitly marks neutral conversion as unqualified. First, wrap the existing editor export and capture its bytes against the approved checkpoint. Reopen the result independently and compare bounds, units, hole count and positions against the spec. Also check mesh closure for print and the selected supplier's process limits. Start the pilot with one qualified print format and one supplier that accepts it. Keep a reviewed manual export/upload route while qualifying unattended execution. [Editor export choices](https://github.com/engacademi/engacademi_web/blob/ccccb17/_front/engacademy-fe/lib/community/design-exports.ts) · [Leaf export implementation](https://github.com/engacademi/engacademi_web/blob/ccccb17/backend/app/services/leaf_cad_export.py)
-
-## Contract both coding models build against
-
-Publish JSON Schema, an OpenAPI description and recorded event fixtures from `X26_team/contracts/v1`. Pin the contract revision in EngAcademi. MCP tools and browser buttons translate to the same domain commands.
-
-| Proposed MCP tool | Required arguments beyond the paired project | Result |
-| --- | --- | --- |
-| `fik_capture_idea`, `fik_revise_design` | Text, stable turn ID, base revision for edits | Accepted command and revision, or a clarification question |
-| `fik_generate_mockups`, `fik_approve_concept` | Spec revision, chosen mockup ID for approval | Job ID or recorded approval |
-| `fik_build_cad`, `fik_find_routes` | Approved revision, location and quantity for sourcing | Job ID and Studio link |
-| `fik_prepare_order` | Quote ID, artifact hash and fulfillment choice | Expiring order summary and authenticated confirmation URL |
-| `fik_get_status` | Project or job ID | Current stage, outstanding decisions and latest milestone |
-
-Use `POST /v1/projects/{id}/commands` for writes, `GET /v1/projects/{id}` for a snapshot and `GET /v1/projects/{id}/events` for server-sent events (SSE). Each write carries a command ID and idempotency key. Revision-sensitive commands also carry the expected design revision. Long-running commands return HTTP 202 with a job ID. Return the original result for an identical retry and a conflict for a reused key with different input or a stale revision. Final order confirmation consumes the authenticated user's one-time approval on the server. A later edit invalidates dependent approvals and unsubmitted quotes while preserving the history of orders already placed.
-
-Example committed event, with the SSE `id` set to `42`:
-
-```json
-{
-  "version": 1,
-  "projectId": "plate-demo",
-  "seq": 42,
-  "type": "spec.dimension_set",
-  "revision": 3,
-  "commandId": "cmd-17",
-  "actor": "design-worker",
-  "occurredAt": "2026-11-28T14:00:00Z",
-  "target": "spec.holes.inset",
-  "data": { "value": 6, "unit": "mm", "sourceTurnId": "turn-4" }
-}
-```
-
-Persist state, event and job enqueue in one transaction. Allocate a monotonic sequence per project. Load a snapshot with its sequence, then stream later events and replay from `Last-Event-ID` on reconnect. Ignore duplicates and refetch on a gap beyond retention. Workers acquire renewable job leases. Persist provider references and reconcile an ambiguous order submission before retry. Verify webhook signatures, deduplicate provider events and retain both observed and received times. Model responses can propose changes. Workers validate and commit them. A supplier acknowledgement drives the order state.
-
-## What moves on screen
-
-Give the product the largest surface. Keep a compact stage rail on the left, the drawing or product view in the center, and the current decision or document excerpt on the right. During fulfillment, replace the drawing with the order and delivery tracker while keeping the approved part thumbnail visible.
-
-| Actual event | Visible response |
-| --- | --- |
-| `spec.dimension_set` | A labeled VoiceOS or design-worker cursor moves to the affected field. The old value transitions to the new one and the matching drawing dimension highlights. |
-| `mockup.ready` / `concept.approved` | Reveal the actual returned image. Pin the selected revision beside the brief and retain the alternatives for comparison. |
-| `cad.feature_built` | Highlight the sketch, extrusion or hole referenced by the CAD adapter. If the adapter only reports job start and end, show those two states. |
-| `document.synced` / `shipment.updated` | A document icon gains its synced revision, or a carrier scan lands on the tracker with its timestamp. |
-
-Map semantic targets to DOM anchors or CAD feature IDs so movement survives resizing. Give the agent overlay its own cursor and leave the user's pointer and keyboard focus under user control. A “Follow build” toggle controls camera pans. Reduced-motion mode uses instantaneous highlights and a readable activity list. The Fik overlay lives inside the web page. Native Word or Notion windows receive provider updates and open from their document links. Native system-wide cursor choreography would be a separate desktop capability.
-
-## Parallel delivery plan
-
-| Merge point | Model A in X26_team | Model B in engacademi_web | Acceptance |
+| Parameter | Range | Default | Effect |
 | --- | --- | --- | --- |
-| 0. Agree on the interface | Own v1 command/event schemas, example requests and a replay server with deterministic event timing | Register the Studio route, build its state reducer, supply semantic target IDs and a sample CAD result | Both independently run the same sample session from a clean checkout and see identical revision numbers |
-| 1. First live voice loop | Pair the stdio MCP bridge, implement capture/revise, persistence, job IDs and SSE | Wire the authorized same-origin proxy, brief, dimension highlights, reconnect and typed correction | A real desktop utterance changes the open page. Refresh and retry produce one revision |
-| 2. Design review | Add structured design generation, image generation, revision approval and Notion sync | Build the document pane, mockup comparison, correction controls and CAD job adapter backed by a fixture | An approved mockup unlocks CAD. Editing the brief makes the earlier approval stale |
-| 3. Editable part | Enqueue CAD jobs, consume the adapter's artifact manifest and gate sourcing on qualified output | Implement the EngAcademi adapter, open/save round trip, neutral export and geometry checks | Reopen the exported plate independently and verify its dimensions, four holes and artifact hash |
-| 4. Factory and delivery | Add local search, quote/order adapters, document projections for Word/Excel, supplier updates and carrier ingestion | Build route comparison, signed-in order review, manual supplier update UI and pickup/shipment tracker | One test order survives a response timeout. A repeated scan produces one timeline entry and one document update |
+| `device_thickness_mm` | 6 to 16 | 9 | Slot width, plus 1 mm clearance |
+| `viewing_angle_deg` | 50 to 80 | 65 | Angle of the back support |
+| `stand_width_mm` | 60 to 120 | 90 | Extrusion length |
+| `cable_slot` | true or false | false | Cutout through the lip |
+| `logo_text` | "X26" or empty | "X26" | Logo cut through the back support (stretch) |
 
-**Independent development.** Model A owns the Fik database, MCP tools and external providers. It exercises CAD through a fake EngAcademi adapter. Model B owns EngAcademi routes, CAD and the Studio UI. It runs the replay service locally and uses provider fixtures. On day one, A supplies the project snapshot and first event fixture while B supplies the CAD manifest fixture with checkpoint hash, units, measured bounds, checks and export references. Each model runs producer and consumer contract tests in its own CI. Changes to existing payloads require a new contract version or compatibility fixture. Integrate at each merge point using one shared staging project.
+Playback sends the commands one at a time with a short pause and a caption for each, so viewers see the sketch, the extrusion and each cut. A revision replays the recipe from an empty document with the new parameters.
 
-**First joint demo.** Speak the example plate brief, answer “six millimeters from each edge,” change thickness from four to five, approve mockup B and reopen the resulting CAD file. Check an 80 × 50 × 5 mm body with four 4 mm through-holes at the approved inset. Disconnect and reopen Studio during the build. Verify the same revision and artifact appear in the UI and document. Then compare a local quote with an online one and replay a clearly labeled test shipment. Target a p95 of one second from server commit to visible browser update on staging. Measure speech-to-tool latency, CAD duration and external document sync separately.
+Facts to verify in the first hour:
 
-**First physical pilot.** Repeat the same flow with an actual local print shop, a reviewed export and a user-approved quote. Verify that the shop can open the file, record its production acknowledgement, and reconcile pickup or carrier delivery against the order and notebook. This qualifies one geometry, one export and one fulfillment route. Subsequent releases can add further shapes, processes and live order integrations against the same contracts.
+- Whether SolidCraft can export STL directly. EngAcademi's code references `stl` and `step` requests, but nobody has confirmed them. The fallback computes the STL from the extruded profile in code, which is a straightforward prism.
+- How to place the logo. The likely route is a prepared DXF of "X26" inserted with `sketch.insert_dxf` and cut through. If it takes more than 20 minutes, drop it.
+- The SolidCraft brand licence. The code is MIT or Apache 2.0, but its look is under a separate brand licence: using it inside another product, or distributing it, needs the maintainers' written permission, while showing SolidCraft in videos is allowed. EngAcademi avoids this by rebranding, which needs a Rust build and will not fit today. For the hackathon, download the release at setup instead of committing it to this public repo, credit it on screen as "built on open-source SolidCraft", and open an issue asking the maintainers for permission. Decide at kickoff whether the team accepts this.
+
+## VoiceOS tools
+
+| Tool | Arguments | Confirmation card | Result |
+| --- | --- | --- | --- |
+| `design_object` | `brief`, the recipe parameters | Yes. Editable fields for thickness, angle and width; the brief shown as text | Waits up to 20 s for the build to finish, then returns the revision, a summary and the next A/B question |
+| `revise_design` | Changed parameters only | Yes. `select` fields carry the A/B choices, for example angle 60 or 70 | New revision and summary after the rebuild |
+| `approve_design` | `revision` | Yes | STL link and model stats |
+| `fabricate` | `revision`, `route` (`3d_print` or `manufacture`), `quantity`, `material`, `ship_to` | Yes. Editable quantity, material and address | For printing, a quote and order ID. For manufacture, a request-for-quote draft with subject, body and STL link for VoiceOS to email |
+| `get_status` | none | No (read only) | Current stage, revision and latest order milestone |
+
+Every acting tool declares a confirmation, as the VoiceOS docs require. Sync tools must return well under 30 seconds, so `design_object` returns "still building, watch the screen" if the build has not finished after 20 seconds. Each result carries text for the agent to speak and one to three glance blocks. A screenshot of the model as an image block is a stretch goal, because card links must be https and the app runs on http localhost.
+
+## Web app API and events
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/commands` | Tool calls from the VoiceOS integration and fallback button clicks. Body: `{ type, args }`. Checks the dev token. |
+| `GET /api/session` | Current snapshot: stage, revision, parameters, artifacts, order |
+| `GET /api/events` | Server-sent events to the page |
+| `POST /api/build-result` | The page reports a finished build (revision, bounding box, volume, optional screenshot and STL bytes) |
+
+Events: `design.requested`, `design.revised`, `build.step`, `build.completed`, `design.approved`, `export.ready`, `quote.ready`, `order.status`, `rfq.drafted`. Each carries `revision` and a timestamp. The browser builds the model, so the server waits on `build.completed` before answering `design_object` and `revise_design`.
+
+## Fabrication
+
+The 3D print route uses a real print service if the morning research finds one with a public quote API that works without a sales call. Craftcloud is the first candidate to check; nobody has verified it yet. Otherwise a simulated provider prices the part from its volume and a material rate, and the screen labels it "simulated". The order status timeline (accepted, printing, shipped, delivered) advances on a timer sped up for the video.
+
+The manufacture route produces a request-for-quote email: part summary, material, quantity, the STL link and a reply-to address. VoiceOS sends it through its own email integration. Someone must confirm in the first hour that this integration exists and works on the demo Mac.
+
+## Who builds what
+
+Both coding models work in this repository. Agree the contract first: `contracts/design-params.json` (the recipe parameter schema) and `contracts/events.json` (event types with one fixture each). After that, each model builds against fixtures and they integrate at the end of each slice.
+
+| Owner | Scope |
+| --- | --- |
+| Model A | `voiceos/`: manifest, the five tools, confirmation cards, `bun verify.ts` passing. `app/api/`: commands, session store, SSE, build-result handshake, simulated print provider, request-for-quote draft. |
+| Model B | `app/` page: SolidCraft iframe and setup script, recipe to command playback with captions, stage rail, fallback text box, STL export, build-result reporting. |
+| Person 1 | Installs and runs VoiceOS on the demo Mac, tests each tool by voice as it lands, records the video. |
+| Person 2 | Researches print-service quote APIs, checks the VoiceOS email integration, writes the pitch and the video script, measures the presenter's phone. |
+| Person 3 | Integrates the slices, reviews pull requests, owns the replay fallback and the final rehearsal. |
+
+## Schedule
+
+| Time | Work | Done when |
+| --- | --- | --- |
+| 11:45 to 12:00 | Kickoff. Lock the phone stand parameters, the contract files and the SolidCraft licence decision. Scaffold the Next.js app. | Contract files merged |
+| 12:00 to 1:15 | Slice 1. Model B plays the recipe into SolidCraft from hard-coded parameters, with captions. Model A gets `design_object` passing `bun verify.ts` and posting to the API, with SSE reaching the page. | A real spoken request builds the stand live on screen |
+| 1:15 to 2:15 | Slice 2. `revise_design` with A/B cards, `approve_design`, STL export. | Saying "70 degrees" rebuilds it; approval produces a downloadable STL |
+| 2:15 to 2:50 | Slice 3. `fabricate` for both routes, status timeline, request-for-quote email. | Both routes work end to end by voice |
+| 2:50 | Feature freeze. Only blocker fixes after this. | |
+| 2:50 to 3:10 | Rehearse the script three times. Record a clean replay run as the fallback. | Script runs without a stop |
+| 3:10 to 3:40 | Record the demo video, two or three takes. | One full take with no failures |
+| 3:40 to 3:55 | Trim, add captions or voiceover, upload and submit. | Submitted before 4:00 |
+
+If a slice runs late, cut in this order: the logo, the screenshot in the card, the real print quote (use the simulated provider), the cable slot. Never cut the live build or the approval step.
+
+## Decisions for kickoff
+
+1. Phone stand as the demo object, with the parameters above.
+2. Accept the SolidCraft brand-licence approach above, or pick another engine before 12:00.
+3. Who owns Model A and Model B, and which persons take roles 1 to 3.
+4. The manufacturer contact address used in the video.
+
+## After the hackathon
+
+Deferred: EngAcademi Project Workspace integration, device pairing and revocation, PostgreSQL state and durable workers, Notion, Word and Excel document sync, generated concept mockups, local shop search, carrier tracking through EasyPost, and the physical pilot with a print shop.
