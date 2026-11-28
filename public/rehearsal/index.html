@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Fik · Phone stand rehearsal</title>
+    <link rel="stylesheet" href="/rehearsal/studio.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">fik<span>.</span></div>
+      <span class="rule"></span><span>Fabrication studio</span
+      ><span class="connection" id="conn">Connecting</span>
+    </header>
+    <main>
+      <section class="heading">
+        <div>
+          <p class="eyebrow">DESIGN REHEARSAL</p>
+          <h1>Desktop phone stand</h1>
+        </div>
+        <span class="revision" id="revision">UNBUILT</span>
+      </section>
+      <div class="studio">
+        <section class="viewport">
+          <div class="view-label">
+            <span class="dot"></span> Parametric preview
+          </div>
+          <iframe
+            id="cadFrame"
+            title="SolidCraft CAD workspace"
+            src="about:blank"
+          ></iframe>
+          <canvas
+            id="model"
+            aria-label="Rotatable phone stand reference mesh"
+            tabindex="0"
+          ></canvas>
+          <div class="canvas-footer">
+            <span>Drag to orbit · ← → rotate</span
+            ><button id="resetView" class="quiet">Reset view</button>
+          </div>
+        </section>
+        <aside>
+          <h2>Fit &amp; fabrication</h2>
+          <form id="design">
+            <label for="brief">Design brief</label
+            ><textarea id="brief" maxlength="2000" required>
+A desk stand for my phone in its case.</textarea>
+            <div class="pair">
+              <label
+                >Phone thickness <span>(mm)</span
+                ><input
+                  id="thickness"
+                  type="number"
+                  min="6"
+                  max="16"
+                  step="any"
+                  value="9"
+                  required /></label
+              ><label
+                >Stand width <span>(mm)</span
+                ><input
+                  id="width"
+                  type="number"
+                  min="60"
+                  max="120"
+                  step="any"
+                  value="90"
+                  required
+              /></label>
+            </div>
+            <label
+              >Viewing angle <output id="degrees">65°</output
+              ><input id="angle" type="range" min="50" max="80" value="65"
+            /></label>
+            <label class="check"
+              ><input type="checkbox" id="slot" /> Charging cable opening</label
+            >
+            <button id="build">Build stand</button>
+          </form>
+          <button class="secondary" id="approve" disabled>
+            Approve revision</button
+          ><a id="download" hidden>Download approved STL ↓</a>
+          <details id="production">
+            <summary>Fabrication</summary>
+            <form id="fabrication">
+              <label
+                >Route<select id="route">
+                  <option value="3d_print">Simulated 3D print</option>
+                  <option value="manufacture">Manufacturer RFQ draft</option>
+                </select></label
+              >
+              <div class="pair">
+                <label
+                  >Material<select id="material">
+                    <option>PLA</option>
+                    <option>PETG</option>
+                    <option>ABS</option>
+                  </select></label
+                ><label
+                  >Quantity<input
+                    id="qty"
+                    type="number"
+                    min="1"
+                    max="100"
+                    value="1"
+                    required
+                /></label>
+              </div>
+              <label
+                >Delivery destination<input
+                  id="dest"
+                  required
+                  value="Boston, MA" /></label
+              ><button id="fabricate" disabled>Prepare fabrication</button>
+            </form>
+          </details>
+        </aside>
+      </div>
+      <p id="message" role="status">Opening studio…</p>
+      <section class="results">
+        <div>
+          <h2>Build activity</h2>
+          <ol id="activity"></ol>
+        </div>
+        <div>
+          <h2>Production record</h2>
+          <div id="record">
+            Approve a revision to select a fabrication route.
+          </div>
+        </div>
+      </section>
+      <footer>
+        Built on open-source SolidCraft · The phone-stand recipe supports fit,
+        angle, width and a cable channel. Logo engraving is pending.
+      </footer>
+    </main>
+    <script type="module" src="/rehearsal/studio.mjs"></script>
+  </body>
+</html>

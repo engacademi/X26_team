@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "seq",
+    "revision",
+    "timestamp",
+    "type",
+    "data"
+  ],
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "type": {
+      "enum": [
+        "design.requested",
+        "design.revised",
+        "build.step",
+        "build.completed",
+        "build.failed",
+        "design.approved",
+        "export.ready",
+        "quote.ready",
+        "order.status",
+        "rfq.drafted"
+      ]
+    },
+    "data": {
+      "type": "object"
+    }
+  },
+  "examples": [
+    {
+      "seq": 1,
+      "revision": 1,
+      "timestamp": "2026-11-28T17:00:00Z",
+      "type": "design.requested",
+      "data": {
+        "brief": "A desk stand for my phone",
+        "parameters": {
+          "device_thickness_mm": 9,
+          "viewing_angle_deg": 65,
+          "stand_width_mm": 90,
+          "cable_slot": false,
+          "logo_text": "X26"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "revision": 2,
+      "timestamp": "2026-11-28T17:00:01Z",
+      "type": "design.revised",
+      "data": {
+        "brief": "A desk stand for my phone",
+        "parameters": {
+          "device_thickness_mm": 9,
+          "viewing_angle_deg": 70,
+          "stand_width_mm": 90,
+          "cable_slot": true,
+          "logo_text": "X26"
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "revision": 2,
+      "timestamp": "2026-11-28T17:00:02Z",
+      "type": "build.step",
+      "data": {
+        "status": "building",
+        "caption": "Extruding 90 mm"
+      }
+    },
+    {
+      "seq": 4,
+      "revision": 2,
+      "timestamp": "2026-11-28T17:00:03Z",
+      "type": "build.completed",
+      "data": {
+        "status": "completed",
+        "caption": "Build complete",
+        "triangles": 32,
+        "boundsMm": [
+          90,
+          60,
+          80
+        ],
+        "volumeMm3": 48000,
+        "hasStl": true
+      }
+    },
+    {
+      "seq": 5,
+      "revision": 2,
+      "timestamp": "2026-11-28T17:00:04Z",
+      "type": "build.failed",
+      "data": {
+        "status": "failed",
+        "caption": "Canvas unavailable"
+      }
+    },
+    {
+      "seq": 6,
+      "revision": 2,
+      "timestamp": "2026-11-28T17:00:05Z",
+      "type": "design.approved",
+      "data": {
+        "revision": 2
+      }
+    },
+    {
+      "seq": 7,
+      "revision": 2,
+      "timestamp": "2026-11-28T17:00:06Z",
+      "type": "export.ready",
+      "data": {
+        "filename": "fik-stand-r2.stl",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size": 1684,
+        "url": "/api/artifacts/example"
+      }
+    },
+    {
+      "seq": 8,
+      "revision": 2,
+      "timestamp": "2026-11-28T17:00:07Z",
+      "type": "quote.ready",
+      "data": {
+        "simulated": true,
+        "currency": "USD",
+        "unitCents": 876,
+        "totalCents": 1376,
+        "shippingCents": 500
+      }
+    },
+    {
+      "seq": 9,
+      "revision": 2,
+      "timestamp": "2026-11-28T17:00:08Z",
+      "type": "order.status",
+      "data": {
+        "id": "FIK-EXAMPLE",
+        "status": "printing",
+        "source": "simulated",
+        "timestamp": "2026-11-28T17:00:08Z"
+      }
+    },
+    {
+      "seq": 10,
+      "revision": 2,
+      "timestamp": "2026-11-28T17:00:09Z",
+      "type": "rfq.drafted",
+      "data": {
+        "revision": 2,
+        "quantity": 1,
+        "material": "PLA",
+        "shipTo": "Boston",
+        "subject": "RFQ — Fik phone stand, revision 2",
+        "body": "Please quote the attached phone stand STL.",
+        "artifact": {
+          "filename": "fik-stand-r2.stl",
+          "url": "/api/artifacts/example",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 1684
+        }
+      }
+    }
+  ]
+}

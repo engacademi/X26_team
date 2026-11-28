@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Fik phone stand parameters in millimeters and degrees",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "device_thickness_mm": {
+      "type": "number",
+      "minimum": 6,
+      "maximum": 16,
+      "default": 9,
+      "description": "Phone thickness including its case, in millimeters."
+    },
+    "viewing_angle_deg": {
+      "type": "number",
+      "minimum": 50,
+      "maximum": 80,
+      "default": 65,
+      "description": "Back support angle from the desk, in degrees."
+    },
+    "stand_width_mm": {
+      "type": "number",
+      "minimum": 60,
+      "maximum": 120,
+      "default": 90,
+      "description": "Stand extrusion width in millimeters."
+    },
+    "cable_slot": {
+      "type": "boolean",
+      "default": false,
+      "description": "Include a charging cable opening."
+    },
+    "logo_text": {
+      "enum": [
+        "X26",
+        ""
+      ],
+      "type": "string",
+      "default": "X26",
+      "description": "Requested logo, if supported by the CAD recipe."
+    }
+  },
+  "required": [
+    "device_thickness_mm",
+    "viewing_angle_deg",
+    "stand_width_mm",
+    "cable_slot",
+    "logo_text"
+  ]
+}

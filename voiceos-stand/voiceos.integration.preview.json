@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "description": "Phone stand rehearsal inputs",
+  "tools": {
+    "design_object": {
+      "args": {
+        "brief": "Fit my 9 mm phone at 65 degrees.",
+        "device_thickness_mm": 9,
+        "viewing_angle_deg": 65
+      },
+      "expectedGlanceBlocks": 2
+    },
+    "revise_design": {
+      "args": {
+        "revision": 1,
+        "viewing_angle_deg": 70,
+        "cable_slot": true
+      },
+      "expectedGlanceBlocks": 2
+    },
+    "approve_design": {
+      "args": {
+        "revision": 2
+      },
+      "expectedGlanceBlocks": 2
+    },
+    "fabricate": {
+      "args": {
+        "revision": 2,
+        "route": "3d_print",
+        "quantity": 1,
+        "material": "PLA",
+        "ship_to": "Boston, MA"
+      },
+      "expectedGlanceBlocks": 2
+    },
+    "get_status": {
+      "args": {},
+      "expectedGlanceBlocks": 2
+    }
+  }
+}
