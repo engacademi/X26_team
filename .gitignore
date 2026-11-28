@@ -7,3 +7,6 @@ node_modules/
 public/solidcraft/
 public/rehearsal/cad.mjs
 recordings/
+
+# VoiceOS bridge: last pairing code per Studio URL
+voiceos/.fik-pair.json

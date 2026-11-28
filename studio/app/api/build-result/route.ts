@@ -1,7 +1,11 @@
-import { CommandError, recordBuild, type Build } from "../_lib/store";
+import { CommandError, recordBuild, withBrowserSession, type Build } from "../_lib/store";
 
 /** The Studio page reports each finished (or failed) build here. */
 export async function POST(request: Request) {
+  return withBrowserSession(request, () => report(request));
+}
+
+async function report(request: Request) {
   let build: Build;
   try { build = await request.json(); } catch { return Response.json({ error: "Send JSON." }, { status: 400 }); }
   if (!build || !Number.isSafeInteger(build.revision) || build.revision < 1)

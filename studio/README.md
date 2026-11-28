@@ -20,13 +20,13 @@ The page calls its own origin: it listens on `GET /api/events` and reports each 
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/commands` | `{ type, args }` from the VoiceOS tools (`design_object`, `design_custom_part`, `revise_design`, `approve_design`, `fabricate`, `get_status`). Needs `Authorization: Bearer $FIK_DEV_TOKEN`. Design commands wait up to `FIK_BUILD_WAIT_MS` for the page to build. |
+| `POST /api/commands` | `{ type, args }` from the VoiceOS tools (`design_object`, `design_custom_part`, `revise_design`, `approve_design`, `fabricate`, `get_status`). Needs `Authorization: Bearer $FIK_DEV_TOKEN`, and in hosted mode an `x-fik-pair` header with the page's code (`pair` checks one). Design commands wait up to `FIK_BUILD_WAIT_MS` for the page to build. |
 | `POST /api/chat` | The page's own input: `{ text }` from the chat box or `{ type, args }` from a card button. Same-origin only. Posts both sides of the exchange to the chat. |
 | `GET /api/session` | Current snapshot, including the chat |
 | `GET /api/events` | Server-sent events for this page |
 | `POST /api/build-result` | The page reports each build |
 
-The session lives in memory and resets when the dev server restarts. `node tests/api-e2e.mjs http://localhost:3200` runs the whole voice flow through the API against the real page (start the server with `FIK_DEV_TOKEN=test FIK_ORDER_STEP_MS=1500`).
+Sessions live in memory and reset when the server restarts. With `FIK_HOSTED=1` each browser gets its own session through an HttpOnly cookie, and the page shows the 4-digit code VoiceOS pairs with; see the root README. `node tests/api-e2e.mjs http://localhost:3200` runs the whole voice flow through the API against the real page (start the server with `FIK_DEV_TOKEN=test FIK_ORDER_STEP_MS=1500`).
 
 ## Events the page accepts
 
@@ -51,6 +51,6 @@ A failed build posts `{ "revision": 2, "error": "..." }` instead, so the VoiceOS
 
 ## Tests
 
-`npm test` checks the recipe geometry. `node tests/studio-browser.mjs` uses **Controls without voice** to drive the real SolidCraft engine through the badge, the stand, an angle change and the STL export, with Studio running on port 3100. `node tests/custom-e2e.mjs` sends a keychain tag and an L bracket through the API, checks a revision, the STL export and a rejected self-crossing star.
+`npm test` checks the recipe geometry. `node tests/studio-browser.mjs` uses **Controls without voice** to drive the real SolidCraft engine through the badge, the stand, an angle change and the STL export, with Studio running on port 3100. `node tests/custom-e2e.mjs` sends a keychain tag and an L bracket through the API, checks a revision, the STL export and a rejected self-crossing star. `node tests/pairing-e2e.mjs http://localhost:3410`, against a server started with `FIK_HOSTED=1 FIK_DEV_TOKEN=test`, opens two browsers and pairs the real VoiceOS bridge with one of them.
 
 SolidCraft's code is MIT or Apache 2.0, and its look is under a separate brand licence, so the release is downloaded at setup and not committed.

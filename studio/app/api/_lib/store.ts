@@ -1,4 +1,8 @@
-// In-memory Fik session for the local demo. Lives on globalThis so it survives hot reloads.
+// In-memory Fik sessions. They live on globalThis so every route bundle and hot reload sees the same ones.
+// Local mode has one session. Hosted mode (FIK_HOSTED=1) gives each browser its own, and VoiceOS reaches
+// one by its pairing code.
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { badgeDefaults, designTitle, normalize, type Design } from "@/lib/recipes";
 
 /** One line in the Vision to Reality chat. Cards carry the structured part of a reply. */
@@ -14,7 +18,8 @@ export type FikEvent =
   | { type: "chat"; entry: ChatEntry }
   | { type: "design.requested" | "design.revised"; revision: number; design: Design }
   | { type: "design.approved"; revision: number }
-  | { type: "order.status"; status: string; order_id?: string };
+  | { type: "order.status"; status: string; order_id?: string }
+  | { type: "paired" };
 
 export type Build = {
   revision: number;
@@ -45,6 +50,13 @@ export type ArtifactRef = { url: string; filename: string; sha256: string; bytes
 type Artifact = ArtifactRef & { key: string; data: Uint8Array };
 
 type Session = {
+  id: string;
+  /** Four digits shown on the page in hosted mode; VoiceOS sends it as x-fik-pair. */
+  pairCode: string;
+  paired: boolean;
+  /** Changes when the server restarts, so a reconnecting page knows to drop its old chat. */
+  epoch: string;
+  touched: number;
   revision: number;
   stage: "idle" | "designing" | "designed" | "approved" | "ordered" | "rfq_drafted";
   design: Design | null;
@@ -66,15 +78,96 @@ type Session = {
   timers: ReturnType<typeof setTimeout>[];
 };
 
-const g = globalThis as typeof globalThis & { __fikSession?: Session };
-export const session: Session = (g.__fikSession ??= {
-  revision: 0, stage: "idle", design: null, brief: "", build: null, approved: null, order: null, rfq: null, artifact: null, chat: [], chatSeq: 0, artifactWaiters: [],
-  subscribers: new Set(), lastSeen: 0, deliveredRevision: 0, waiters: new Map(), timers: [],
+function newSession(id: string, pairCode: string): Session {
+  return { id, pairCode, paired: false, epoch: randomBytes(4).toString("hex"), touched: Date.now(),
+    revision: 0, stage: "idle", design: null, brief: "", build: null, approved: null, order: null, rfq: null, artifact: null,
+    chat: [], chatSeq: 0, artifactWaiters: [], subscribers: new Set(), lastSeen: 0, deliveredRevision: 0, waiters: new Map(), timers: [] };
+}
+
+type Registry = { local: Session; byId: Map<string, Session>; byCode: Map<string, Session>; als: AsyncLocalStorage<Session> };
+const g = globalThis as typeof globalThis & { __fikSessions?: Registry };
+const registry: Registry = (g.__fikSessions ??= {
+  local: newSession("local", ""), byId: new Map(), byCode: new Map(), als: new AsyncLocalStorage<Session>(),
 });
 
-session.chat ??= [];
-session.chatSeq ??= session.chat.at(-1)?.id ?? 0;
-session.artifactWaiters ??= [];
+/** The session of the request being handled (set by withBrowserSession or withPairedSession). */
+export const currentSession = () => registry.als.getStore() ?? registry.local;
+
+/** Everything below reads and writes `session`; it resolves to the current request's session. */
+export const session = new Proxy({} as Session, {
+  get: (_target, key) => Reflect.get(currentSession(), key),
+  set: (_target, key, value) => Reflect.set(currentSession(), key, value),
+});
+
+export const hosted = process.env.FIK_HOSTED === "1";
+const COOKIE = "fik_studio";
+const IDLE_MS = 6 * 60 * 60 * 1000;
+const MAX_SESSIONS = 300;
+
+function drop(s: Session) {
+  for (const t of s.timers) clearTimeout(t);
+  registry.byId.delete(s.id);
+  registry.byCode.delete(s.pairCode);
+}
+
+function makeRoom() {
+  const now = Date.now();
+  for (const s of registry.byId.values()) if (!s.subscribers.size && now - Math.max(s.touched, s.lastSeen) > IDLE_MS) drop(s);
+  while (registry.byId.size >= MAX_SESSIONS) {
+    let oldest: Session | null = null;
+    for (const s of registry.byId.values()) if (!s.subscribers.size && (!oldest || s.touched < oldest.touched)) oldest = s;
+    if (!oldest) throw new CommandError("Fik Studio is full right now. Try again in a few minutes.", 503);
+    drop(oldest);
+  }
+}
+
+function newPairCode() {
+  for (;;) {
+    const code = String(randomInt(1000, 10000));
+    if (!registry.byCode.has(code)) return code;
+  }
+}
+
+/** A browser's session from its cookie. A browser without one gets a new session and a Set-Cookie value. */
+function browserSession(request: Request): { session: Session; cookie?: string } {
+  if (!hosted) return { session: registry.local };
+  const id = request.headers.get("cookie")?.match(/(?:^|;\s*)fik_studio=([a-f0-9]{32})(?:;|$)/)?.[1];
+  const found = id ? registry.byId.get(id) : undefined;
+  if (found) { found.touched = Date.now(); return { session: found }; }
+  makeRoom();
+  const created = newSession(randomBytes(16).toString("hex"), newPairCode());
+  registry.byId.set(created.id, created);
+  registry.byCode.set(created.pairCode, created);
+  const https = (request.headers.get("x-forwarded-proto") ?? new URL(request.url).protocol).startsWith("https");
+  return { session: created,
+    cookie: `${COOKIE}=${created.id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${IDLE_MS / 1000}${https ? "; Secure" : ""}` };
+}
+
+/** Runs a browser request inside that browser's session. */
+export async function withBrowserSession(request: Request, handler: () => Response | Promise<Response>) {
+  let resolved: ReturnType<typeof browserSession>;
+  try { resolved = browserSession(request); } catch (error) {
+    return Response.json({ error: (error as Error).message }, { status: error instanceof CommandError ? error.status : 500 });
+  }
+  const response = await registry.als.run(resolved.session, handler);
+  if (resolved.cookie) response.headers.append("set-cookie", resolved.cookie);
+  return response;
+}
+
+/** VoiceOS requests: hosted, the x-fik-pair header names the page to drive; local, there is only one. */
+export function pairedSession(request: Request): Session {
+  if (!hosted) return registry.local;
+  const code = (request.headers.get("x-fik-pair") ?? "").replace(/\D/g, "");
+  if (!code)
+    throw new CommandError("This Fik Studio is hosted, so VoiceOS has to pair with the user's page first. Ask for the 4-digit code shown in Fik Studio, then call pair_studio with it.", 428);
+  const found = registry.byCode.get(code);
+  if (!found)
+    throw new CommandError(`No open Fik Studio has pairing code ${code}. Ask the user to read the code shown at the top left of Fik Studio, then call pair_studio again.`, 404);
+  found.touched = Date.now();
+  return found;
+}
+export const inSession = <T>(s: Session, fn: () => T) => registry.als.run(s, fn);
+
 export function say(entry: Omit<ChatEntry, "id" | "at">) {
   const full = { ...entry, id: ++session.chatSeq, at: new Date().toISOString() };
   session.chat = [...session.chat.slice(-79), full];
@@ -115,7 +208,8 @@ const artifactRef = (a: Artifact | null): ArtifactRef | null =>
 export function snapshot() {
   const { revision, stage, design, brief, build, approved, order, rfq } = session;
   return { revision, stage, design, brief, build, approved, order, rfq, artifact: artifactRef(session.artifact ?? null),
-    chat: session.chat, studio_connected: studioOpen() };
+    chat: session.chat, studio_connected: studioOpen(), hosted, pair_code: hosted ? session.pairCode : null,
+    paired: session.paired, epoch: session.epoch };
 }
 
 /** The page uploads the STL it exported for the approved revision. */
@@ -126,7 +220,6 @@ export async function recordArtifact(revision: number, data: Uint8Array) {
   if (data.byteLength < 84 || data.byteLength > 20_000_000) throw new CommandError("That is not a usable STL file.");
   const triangles = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(80, true);
   if (data.byteLength !== 84 + triangles * 50) throw new CommandError("Only binary STL files are accepted.");
-  const { createHash, randomUUID } = await import("node:crypto");
   const key = randomUUID();
   session.artifact = { key, data, url: `/api/artifacts/${key}`, filename: approved.stl_file, revision,
     sha256: createHash("sha256").update(data).digest("hex"), bytes: data.byteLength };
@@ -135,7 +228,11 @@ export async function recordArtifact(revision: number, data: Uint8Array) {
     card: { kind: "stl", revision, url: session.artifact.url, filename: session.artifact.filename, bytes: session.artifact.bytes } });
   return artifactRef(session.artifact)!;
 }
-export const artifactBytes = (key: string) => (session.artifact?.key === key ? session.artifact : null);
+/** STL keys are random, so a download finds its file in whichever session made it. */
+export function artifactBytes(key: string) {
+  for (const s of [registry.local, ...registry.byId.values()]) if (s.artifact?.key === key) return s.artifact;
+  return null;
+}
 function waitForArtifact(ms: number) {
   if (session.artifact?.revision === session.revision) return Promise.resolve();
   return new Promise<void>(resolve => { const t = setTimeout(resolve, ms); session.artifactWaiters.push(() => { clearTimeout(t); resolve(); }); });
@@ -354,6 +451,13 @@ export async function runCommand(type: string, args: Args) {
       }, i * step));
       return { route: "3d_print", order: { id, material, quantity, ship_to, price_usd: price, lead_time_days: 3 },
         simulated: true, note: "Simulated print service for the demo; no money is charged." };
+    }
+    case "pair": {
+      if (!session.paired) say({ role: "fik", text: "VoiceOS is paired with this Studio. Tell it what you want to make." });
+      session.paired = true;
+      emit({ type: "paired" });
+      return { paired: true, hosted, pair_code: hosted ? session.pairCode : null, studio_connected: studioOpen(),
+        next: "Tell the user VoiceOS is connected to their Fik Studio page, then ask what they want to make." };
     }
     case "get_status":
       return snapshot();

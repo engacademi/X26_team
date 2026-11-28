@@ -1,4 +1,4 @@
-import { CommandError, handle, say, session } from "../_lib/store";
+import { CommandError, handle, say, session, withBrowserSession } from "../_lib/store";
 
 type Args = Record<string, unknown>;
 const keychain = {
@@ -29,6 +29,10 @@ function parse(text: string): { type: string; args: Args } | null {
 
 /** The Studio page's own input: typed text or a card button. Same-origin only. */
 export async function POST(request: Request) {
+  return withBrowserSession(request, () => chat(request));
+}
+
+async function chat(request: Request) {
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin" && site !== "none") return Response.json({ error: "Open Studio directly." }, { status: 403 });
   let body: { text?: unknown; type?: unknown; args?: unknown };

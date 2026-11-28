@@ -1,7 +1,11 @@
-import { CommandError, recordArtifact } from "../_lib/store";
+import { CommandError, recordArtifact, withBrowserSession } from "../_lib/store";
 
 /** The Studio page uploads the binary STL it exported for the approved revision: POST ?revision=N with the bytes. */
 export async function POST(request: Request) {
+  return withBrowserSession(request, () => upload(request));
+}
+
+async function upload(request: Request) {
   const revision = Number(new URL(request.url).searchParams.get("revision"));
   if (!Number.isSafeInteger(revision) || revision < 1) return Response.json({ error: "A positive revision is required." }, { status: 400 });
   try {

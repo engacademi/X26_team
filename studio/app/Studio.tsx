@@ -10,7 +10,8 @@ type FikEvent =
   | { type: "chat"; entry: ChatEntry }
   | { type: "design.requested" | "design.revised"; revision: number; design: { recipe: string; params?: Record<string, unknown> } }
   | { type: "design.approved"; revision: number }
-  | { type: "order.status"; status: string; order_id?: string };
+  | { type: "order.status"; status: string; order_id?: string }
+  | { type: "paired" };
 
 const stages = ["Vision", "Specs", "Mockups", "Live build", "Production", "Shipping"] as const;
 type Stage = (typeof stages)[number];
@@ -80,6 +81,8 @@ export default function Studio() {
   const [editCad, setEditCad] = useState(false);
   const [settings, setSettings] = useState(false);
   const [sending, setSending] = useState(false);
+  /** Hosted Studio only: the code VoiceOS pairs with, and whether it has. */
+  const [pair, setPair] = useState<{ code: string | null; paired: boolean }>({ code: null, paired: false });
 
   // Upsert by id: the server re-sends an entry when its card changes (an order moving along its timeline).
   const addChat = useCallback((entries: ChatEntry[]) => setChat(old => {
@@ -151,22 +154,37 @@ export default function Studio() {
   }, []);
 
   useEffect(() => {
-    fetch(`${apiBase}/api/session`, { cache: "no-store" }).then(r => r.json())
-      .then(s => { addChat(s.chat ?? []); setStage(old => old ?? stageFor(s)); }).catch(() => {});
-    const source = new EventSource(`${apiBase}/api/events`);
-    source.onmessage = message => {
-      const event = JSON.parse(message.data) as FikEvent;
-      if (event.type === "chat") {
-        addChat([event.entry]);
-        if (event.entry.role === "user") setStage(s => s ?? "Vision");
-      } else if (event.type === "design.requested" || event.type === "design.revised") build(event.design, event.revision);
-      else if (event.type === "design.approved") approve();
-      else if (event.type === "order.status" && event.order_id) {
-        setStage(/ship|deliver/i.test(event.status) ? "Shipping" : "Production");
-        setCaption(`Simulated print service · ${event.status}`);
-      }
-    };
-    return () => source.close();
+    let source: EventSource | null = null;
+    let closed = false;
+    let epoch = "";
+    // The snapshot comes first: in hosted mode its response sets the session cookie the event stream uses.
+    const sync = () => fetch(`${apiBase}/api/session`, { cache: "no-store" }).then(r => r.json()).then(s => {
+      if (epoch && s.epoch !== epoch) setChat([]); // the server restarted, so this is a new session
+      epoch = s.epoch ?? "";
+      addChat(s.chat ?? []);
+      setStage(old => old ?? stageFor(s));
+      setPair({ code: s.pair_code ?? null, paired: Boolean(s.paired) });
+    });
+    sync().catch(() => {}).finally(() => {
+      if (closed) return;
+      source = new EventSource(`${apiBase}/api/events`);
+      let opened = false;
+      source.onopen = () => { if (opened) sync().catch(() => {}); opened = true; };
+      source.onmessage = message => {
+        const event = JSON.parse(message.data) as FikEvent;
+        if (event.type === "chat") {
+          addChat([event.entry]);
+          if (event.entry.role === "user") setStage(s => s ?? "Vision");
+        } else if (event.type === "design.requested" || event.type === "design.revised") build(event.design, event.revision);
+        else if (event.type === "design.approved") approve();
+        else if (event.type === "paired") setPair(p => ({ ...p, paired: true }));
+        else if (event.type === "order.status" && event.order_id) {
+          setStage(/ship|deliver/i.test(event.status) ? "Shipping" : "Production");
+          setCaption(`Simulated print service · ${event.status}`);
+        }
+      };
+    });
+    return () => { closed = true; source?.close(); };
   }, [addChat, build, approve]);
 
   const send = useCallback(async (body: Record<string, unknown>) => {
@@ -184,6 +202,13 @@ export default function Studio() {
     <div className={styles.shell}>
       <nav className={styles.rail} aria-label="Progress">
         <div className={styles.brand}><span className={styles.mark} aria-hidden="true" />Fik</div>
+        {pair.code && (
+          <div className={styles.pair} data-paired={pair.paired || undefined}>
+            <span className={styles.pairLabel}>{pair.paired ? "VoiceOS paired" : "Pairing code"}</span>
+            <strong className={styles.pairCode} aria-label={`Pairing code ${pair.code.split("").join(" ")}`}>{pair.code}</strong>
+            {!pair.paired && <span className={styles.pairHint}>Tell VoiceOS: &ldquo;Pair Fik with code {pair.code}.&rdquo;</span>}
+          </div>
+        )}
         <ol className={styles.stages}>
           {stages.map((s, i) => (
             <li key={s} data-state={i === stageIndex ? "current" : i < stageIndex ? "done" : "todo"}>{s}</li>
@@ -215,6 +240,7 @@ export default function Studio() {
               <div className={`${styles.card} ${styles.mode}`}>
                 <strong>Speak it</strong>
                 <p>Hold <kbd>option</kbd> <kbd>control</kbd> and tell VoiceOS: &ldquo;We&rsquo;re hosting the X26 hackathon, make us a lanyard badge.&rdquo;</p>
+                {pair.code && !pair.paired && <p className={styles.hint}>First pair it with this page: &ldquo;Pair Fik with code {pair.code}.&rdquo;</p>}
               </div>
               <div className={`${styles.card} ${styles.mode}`}>
                 <strong>Or type it</strong>

@@ -1,4 +1,4 @@
-import { CommandError, handle } from "../_lib/store";
+import { CommandError, handle, inSession, pairedSession } from "../_lib/store";
 
 /** Tool calls from the VoiceOS integration: { type, args }. */
 export async function POST(request: Request) {
@@ -11,7 +11,9 @@ export async function POST(request: Request) {
   if (!body || typeof body.type !== "string") return Response.json({ error: "Send JSON: { type, args }." }, { status: 400 });
   try {
     const args = body.args && typeof body.args === "object" ? (body.args as Record<string, unknown>) : {};
-    return Response.json(await handle(body.type, args, "voiceos"), { headers: { "cache-control": "no-store" } });
+    const type = body.type;
+    const result = await inSession(pairedSession(request), () => handle(type, args, "voiceos"));
+    return Response.json(result, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     const status = error instanceof CommandError ? error.status : 500;
     return Response.json({ error: (error as Error).message }, { status });

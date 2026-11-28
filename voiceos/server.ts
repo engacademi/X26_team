@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { readFileSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,27 +16,39 @@ function glanceResult(blocks: Array<Record<string, unknown> & { type: string }>)
 }
 const jsonResult = (payload: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(payload) }] });
 
-// VoiceOS's "Create" box starts this server as a plain command without setup fields,
-// so the token can also come from --token=... or from studio/.env.local next door.
+// VoiceOS's "Create" box starts this server as a plain command without setup fields, so settings can also
+// come from arguments: --api=https://x26team.vercel.app --token=... --pair=4821. The token falls back to
+// studio/.env.local next door.
+const arg = (name: string) => process.argv.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3).trim();
 function devToken(): string {
-  if (process.env.FIK_DEV_TOKEN) return process.env.FIK_DEV_TOKEN;
-  const arg = process.argv.find(a => a.startsWith("--token="));
-  if (arg) return arg.slice("--token=".length);
+  const value = arg("token") || process.env.FIK_DEV_TOKEN;
+  if (value) return value;
   try {
     const env = readFileSync(new URL("../studio/.env.local", import.meta.url), "utf8");
     return env.match(/^FIK_DEV_TOKEN=(.+)$/m)?.[1].trim() ?? "";
   } catch { return ""; }
 }
 const TOKEN = devToken();
-const API = (process.env.FIK_API_URL || "http://localhost:3100").replace(/\/+$/, "");
+const API = (arg("api") || process.env.FIK_API_URL || "http://localhost:3100").replace(/\/+$/, "");
+
+// The hosted Studio gives every browser its own session and shows a 4-digit pairing code. Each call carries
+// the code so it drives that page. The last code paired by voice is remembered per Studio URL.
+const PAIR_FILE = new URL("./.fik-pair.json", import.meta.url);
+function savedPair(): string {
+  try {
+    const saved = JSON.parse(readFileSync(PAIR_FILE, "utf8"));
+    return saved.api === API ? String(saved.code ?? "") : "";
+  } catch { return ""; }
+}
+let PAIR = (arg("pair") || process.env.FIK_PAIR_CODE || savedPair()).replace(/\D/g, "");
 
 type Json = Record<string, any>;
-async function command(type: string, args: Json = {}): Promise<Json> {
+async function command(type: string, args: Json = {}, pair = PAIR): Promise<Json> {
   let response: Response;
   try {
     response = await fetch(`${API}/api/commands`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+      headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}`, ...(pair ? { "x-fik-pair": pair } : {}) },
       body: JSON.stringify({ type, args }),
       signal: AbortSignal.timeout(27_000),
     });
@@ -212,6 +225,22 @@ server.registerTool("fabricate", {
     { type: "header", icon: "home", title: "3D print order", trailing: o.id },
     { type: "keyValue", pairs: cap([["Price", `$${o.price_usd.toFixed(2)}`], ["Material", `${o.material} × ${o.quantity}`], ["Arrives", `${o.lead_time_days} business days`], ["Ship to", o.ship_to]]) },
     { type: "badges", items: [{ text: "Simulated print service" }] },
+  ]) });
+});
+
+server.registerTool("pair_studio", {
+  title: "Pair with Fik Studio",
+  description: describe("pair_studio"),
+  inputSchema: { code: z.string().describe("The 4-digit pairing code shown in Fik Studio, as digits, for example 4821.") },
+}, async ({ code }) => {
+  const digits = String(code).replace(/\D/g, "");
+  if (digits.length !== 4) throw new Error("Pairing codes have 4 digits. Ask the user to read the code shown at the top left of Fik Studio.");
+  const result = await command("pair", {}, digits);
+  PAIR = digits;
+  try { writeFileSync(PAIR_FILE, JSON.stringify({ api: API, code: digits }), { mode: 0o600 }); } catch { /* remembered for this run only */ }
+  return jsonResult({ ...result, ...glanceResult([
+    { type: "header", icon: "check", title: "Paired with Fik Studio", trailing: digits },
+    { type: "keyValue", pairs: cap([["Studio", API.replace(/^https?:\/\//, "")], ["Page", result.studio_connected ? "Open" : "Not open"]]) },
   ]) });
 });
 
