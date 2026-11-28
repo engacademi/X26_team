@@ -1,15 +1,24 @@
 import { inside, validateProfile, type Hole, type Point, type Profile } from "./profile";
 
 /** Lettering and preview colours shared by every recipe; kept in params so revisions carry them. */
-export type Decor = { text?: string; text_height_mm?: number; body_color?: string; text_color?: string };
+export type Decor = {
+  text?: string; text_height_mm?: number; text_style?: "engraved"; body_color?: string; text_color?: string;
+};
 
 /** Named colours for voice. Terminal black and red are sampled from the Terminal logo. */
 export const COLORS: Record<string, string> = {
   "terminal black": "#0B0B0D", "terminal red": "#E5243B", "vision blue": "#3D5EEB",
   black: "#111111", white: "#F4F4F2", red: "#D7263D", blue: "#2F6FEB", green: "#2EA043", yellow: "#F2C230",
   orange: "#F2853A", purple: "#8B4FD8", grey: "#8A8F98", gray: "#8A8F98",
+  pink: "#E85D9A", navy: "#1B2A4A", silver: "#C0C4CC", gold: "#C9A227",
 };
 export const TEXT_MAX_CHARS = 24;
+export const RAISE_MM = 1;
+export const ENGRAVE_MM = 0.6;
+
+/** "#E5243B" → "terminal red"; a colour without a name stays a hex code. */
+export const colorLabel = (hex?: string) =>
+  hex ? Object.entries(COLORS).find(([, v]) => v === hex)?.[0] ?? hex : undefined;
 
 /** "Red", "terminal red", "#e5243b" or "e5243b" → "#E5243B". Throws a sentence the agent can act on. */
 export function parseColor(value: unknown): string {
@@ -32,20 +41,42 @@ export function normalizeDecor(p: Record<string, unknown>): Decor {
     decor.text = text;
     const h = Number(p.text_height_mm);
     if (!blank(p.text_height_mm) && Number.isFinite(h)) decor.text_height_mm = Math.min(20, Math.max(3, h));
+    if (!blank(p.text_style)) {
+      const style = String(p.text_style).trim().toLowerCase();
+      if (/^(engrave|engraved|cut|debossed?|recessed|sunk(en)?)$/.test(style)) decor.text_style = "engraved";
+      else if (!/^(raise|raised|embossed?|relief)$/.test(style))
+        throw Error(`text_style "${String(p.text_style)}" is not raised or engraved.`);
+    }
   }
   if (!blank(p.body_color)) decor.body_color = parseColor(p.body_color);
-  if (!blank(p.text_color)) decor.text_color = parseColor(p.text_color);
+  // Engraved letters are cut into the body, so they show the body colour.
+  if (!blank(p.text_color) && decor.text_style !== "engraved") decor.text_color = parseColor(p.text_color);
   if (decor.text && /terminal/i.test(decor.text)) {
     decor.body_color ??= COLORS["terminal black"];
-    decor.text_color ??= COLORS["terminal red"];
+    if (decor.text_style !== "engraved") decor.text_color ??= COLORS["terminal red"];
   }
   return decor;
 }
 
 export const decorOf = (design: Design): Decor => {
-  const { text, text_height_mm, body_color, text_color } = design.params as Decor;
-  return Object.fromEntries(Object.entries({ text, text_height_mm, body_color, text_color }).filter(([, v]) => v !== undefined));
+  const { text, text_height_mm, text_style, body_color, text_color } = design.params as Decor;
+  return Object.fromEntries(Object.entries({ text, text_height_mm, text_style, body_color, text_color }).filter(([, v]) => v !== undefined));
 };
+
+/** Everything but the preview colours: two designs with the same key build the same geometry. */
+export const shapeKey = (design: Design) => {
+  const { body_color, text_color, ...rest } = design.params as Record<string, unknown>;
+  void body_color; void text_color;
+  return JSON.stringify([design.recipe, rest]);
+};
+
+/** "terminal black body, terminal red lettering", for chat lines, orders and quotes. */
+export function colorWords(design: Design) {
+  const { text, text_style, body_color, text_color } = decorOf(design);
+  const parts = [body_color && `${colorLabel(body_color)} body`,
+    text && text_style !== "engraved" && text_color && `${colorLabel(text_color)} lettering`].filter(Boolean);
+  return parts.length ? parts.join(", ") : undefined;
+}
 
 export type TextPlacement = { at: Point; height: number; angle: number; center: Point; box: [number, number] };
 const CHAR_W = 0.7; // glyph advance per mm of text height, a little generous for capitals

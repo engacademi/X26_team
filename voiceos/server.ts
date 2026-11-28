@@ -85,9 +85,23 @@ const rejectedCard = (result: Json) => glanceResult([
   { type: "text", text: String(result.reason).slice(0, 280) },
 ]);
 
+const STYLE_KEYS = ["text", "text_height_mm", "text_style", "body_color", "text_color"];
+
+/** Lettering and colour as two short rows, from the style summary Studio returns. */
+function stylePairs(style?: Json): [string, string][] {
+  if (!style) return [];
+  const colours = [style.body_color && `${style.body_color} body`, style.text_color && `${style.text_color} text`].filter(Boolean).join(", ");
+  return [
+    ...(style.text ? [["Text", `${style.text} · ${style.lettering}`] as [string, string]] : []),
+    ...(colours ? [["Colour", colours] as [string, string]] : []),
+  ];
+}
+
 function designCard(result: Json) {
-  const params = result.design?.recipe === "custom_part" ? customPairs(result.design.params)
-    : Object.entries(result.design?.params ?? {}).slice(0, 4).map(([k, v]) => pretty(k, v));
+  const style = stylePairs(result.style);
+  const params = [...(result.design?.recipe === "custom_part" ? customPairs(result.design.params)
+    : Object.entries(result.design?.params ?? {}).filter(([k]) => !STYLE_KEYS.includes(k)).slice(0, 4)
+      .map(([k, v]) => pretty(k, v))).slice(0, 5 - style.length), ...style];
   const status = result.status === "built" ? `Built · rev ${result.revision}` : result.status === "still_building" ? "Building…" : "Waiting for Studio";
   const blocks: Array<Record<string, unknown> & { type: string }> = [
     { type: "header", icon: "sparkle", title: label(result.design), trailing: status },
@@ -110,6 +124,16 @@ const designShape = {
     .describe("Charging-cable channel through the base (default true). phone_stand only."),
 };
 
+// Lettering and preview colour, for any design. Colours are names (black, red, terminal red, vision blue) or hex.
+const styleShape = {
+  text: z.string().optional().describe("Raised lettering on the top face, up to 24 characters, for example 'TERMINAL X26'. Pass 'none' to remove it. TERMINAL text defaults to a black body with red lettering."),
+  text_height_mm: num("Letter height in mm, 3 to 20. Omit to fit the text to the part."),
+  text_style: z.enum(["raised", "engraved"]).optional().describe("raised (default, 1 mm, can have its own colour) or engraved (cut 0.6 mm into the part, shows the body colour)."),
+  color: z.string().optional().describe("Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code."),
+  body_color: z.string().optional().describe("Colour for the base part only, keeping the lettering colour."),
+  text_color: z.string().optional().describe("Colour for the lettering only."),
+};
+
 const manifest = JSON.parse(readFileSync(new URL("./voiceos.integration.json", import.meta.url), "utf8"));
 const describe = (name: string) => manifest.tools.find((t: Json) => t.name === name)?.description ?? name;
 
@@ -118,9 +142,10 @@ const server = new McpServer({ name: "fik", version: manifest.version });
 server.registerTool("design_object", {
   title: "Design in Fik",
   description: describe("design_object"),
-  inputSchema: { brief: z.string().describe("The user's description of what they want, in their words."), ...designShape },
+  inputSchema: { brief: z.string().describe("The user's description of what they want, in their words."), ...designShape, ...styleShape },
 }, async args => {
   const result = await command("design_object", args);
+  if (result.ok === false) return jsonResult({ ...result, ...rejectedCard(result) });
   return jsonResult({ ...result, ...glanceResult(designCard(result)) });
 });
 
@@ -142,21 +167,13 @@ server.registerTool("design_custom_part", {
     outline_mm: customShape.outline_mm,
     holes: customShape.holes.optional(),
     thickness_mm: num("Sheet thickness in mm, 1 to 20 (default 3)."),
+    ...styleShape,
   },
 }, async args => {
   const result = await command("design_custom_part", args);
   if (result.ok === false) return jsonResult({ ...result, ...rejectedCard(result) });
   return jsonResult({ ...result, ...glanceResult(designCard(result)) });
 });
-
-// Lettering and preview colour, for any design. Colours are names (black, red, terminal red, vision blue) or hex.
-const styleShape = {
-  text: z.string().optional().describe("Raised lettering on the top face, up to 24 characters, for example 'TERMINAL X26'. Pass 'none' to remove it. TERMINAL text defaults to a black body with red lettering."),
-  text_height_mm: num("Letter height in mm, 3 to 20. Omit to fit the text to the part."),
-  color: z.string().optional().describe("Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code."),
-  body_color: z.string().optional().describe("Colour for the base part only, keeping the lettering colour."),
-  text_color: z.string().optional().describe("Colour for the lettering only."),
-};
 
 server.registerTool("revise_design", {
   title: "Revise the design",

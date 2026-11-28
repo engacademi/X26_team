@@ -3,7 +3,9 @@
 // one by its pairing code.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { badgeDefaults, decorOf, designTitle, normalize, type Design } from "@/lib/recipes";
+import {
+  badgeDefaults, colorLabel, colorWords, decorOf, designTitle, ENGRAVE_MM, normalize, RAISE_MM, shapeKey, type Design,
+} from "@/lib/recipes";
 
 /** One line in the Vision to Reality chat. Cards carry the structured part of a reply. */
 export type ChatCard =
@@ -27,6 +29,8 @@ export type Build = {
   volume_mm3?: number;
   expected_volume_mm3?: number;
   bbox?: { min: number[]; max: number[] };
+  /** Raised lettering bodies (positive) or material an engraving removed (negative). */
+  lettering_mm3?: number;
   error?: string;
 };
 
@@ -34,6 +38,8 @@ export type Order = {
   id: string;
   route: "3d_print";
   material: string;
+  /** Filament colour picked in the preview, if any. */
+  color?: string;
   quantity: number;
   ship_to: string;
   price_usd: number;
@@ -75,6 +81,8 @@ type Session = {
   lastSeen: number;
   deliveredRevision: number;
   waiters: Map<number, (build: Build) => void>;
+  /** What the latest revision changed, so the chat can describe the finished build. */
+  change?: "shape" | "text" | "color";
   timers: ReturnType<typeof setTimeout>[];
 };
 
@@ -291,7 +299,7 @@ const RECIPE_PARAMS = {
   phone_stand: ["device_thickness_mm", "viewing_angle_deg", "stand_width_mm", "cable_channel"],
 } as const;
 
-const DECOR_KEYS = ["text", "text_height_mm", "body_color", "text_color"] as const;
+const DECOR_KEYS = ["text", "text_height_mm", "text_style", "body_color", "text_color"] as const;
 
 /** Text and colour from a command. `color` alone colours the whole design, lettering included. */
 function pickDecor(args: Args) {
@@ -300,6 +308,14 @@ function pickDecor(args: Args) {
   if (given(args.color)) { decor.body_color = args.color; decor.text_color = args.color; }
   for (const key of DECOR_KEYS) if (given(args[key])) decor[key] = args[key];
   return decor;
+}
+
+/** Engraved letters are cut into the body, so a lettering colour cannot apply to them. */
+function engravedColor(design: Design, args: Args) {
+  const given = args.text_color !== undefined && args.text_color !== null && args.text_color !== "";
+  if (!given || decorOf(design).text_style !== "engraved") return null;
+  return { ok: false as const, reason: "Engraved lettering is cut into the part, so it shows the body colour.",
+    next: "Ask whether to raise the lettering instead (text_style raised) so it can have its own colour." };
 }
 
 /** Shape errors and decor errors are normal results the agent fixes and retries. */
@@ -329,7 +345,29 @@ const suggestion = (design: Design) => design.recipe === "custom_part"
   ? "Offer to turn this badge into a phone stand: angle the back, add a lip and slot for the phone, and run a charging-cable channel, keeping the lanyard channel. Ask for the phone's thickness in its case."
   : "Offer an A/B choice, for example a 60 or 70 degree viewing angle, or with or without the cable channel. When the user is happy, call approve_design.";
 
+/** Lettering and colour, in words the agent can say back. */
+function styleOf(design: Design) {
+  const { text, text_style, body_color, text_color } = decorOf(design);
+  if (!text && !body_color && !text_color) return undefined;
+  return {
+    ...(text ? { text, lettering: text_style === "engraved" ? `engraved ${ENGRAVE_MM} mm` : `raised ${RAISE_MM} mm` } : {}),
+    ...(body_color ? { body_color: colorLabel(body_color) } : {}),
+    ...(text_color && text && text_style !== "engraved" ? { text_color: colorLabel(text_color) } : {}),
+    note: "Colour is for the preview and picks the filament colour; the STL has no colour.",
+  };
+}
+
+function changeOf(previous: Design | null, design: Design): "shape" | "text" | "color" {
+  if (!previous) return "shape";
+  if (shapeKey(previous) === shapeKey(design)) return "color";
+  const { text: a, text_height_mm: ah, text_style: as } = decorOf(previous), { text: b, text_height_mm: bh, text_style: bs } = decorOf(design);
+  const bare = (d: Design) => shapeKey({ ...d, params: { ...d.params, text: undefined, text_height_mm: undefined, text_style: undefined } } as Design);
+  return bare(previous) === bare(design) && (a !== b || ah !== bh || as !== bs) ? "text" : "shape";
+}
+
 async function startDesign(type: "design.requested" | "design.revised", design: Design) {
+  const change = type === "design.revised" ? changeOf(session.design, design) : "shape";
+  session.change = change;
   session.revision += 1;
   session.design = design;
   session.stage = "designing";
@@ -341,6 +379,8 @@ async function startDesign(type: "design.requested" | "design.revised", design: 
   const revision = session.revision;
   const studio = studioOpen();
   say({ role: "fik", text: type === "design.requested" ? "Here's the spec and a mock design. Building it live now."
+    : change === "color" ? "Recolouring the preview. The colour picks the filament; the STL itself has no colour."
+    : change === "text" ? "Updated the lettering. Rebuilding it live."
     : "Updated the spec and the mock design. Rebuilding it live.", card: { kind: "design", revision, design } });
   emit({ type, revision, design });
   if (!studio)
@@ -349,11 +389,18 @@ async function startDesign(type: "design.requested" | "design.revised", design: 
   const build = await waitForBuild(revision, BUILD_WAIT_MS);
   if (!build) return { revision, design, status: "still_building", message: "Still building. Tell the user to watch the screen." };
   if (build.error) throw new CommandError(`The CAD build failed: ${build.error}`, 422);
+  const { text, text_style } = decorOf(design);
+  const style = styleOf(design);
   return {
     revision, design, status: "built",
     volume_mm3: Math.round(build.volume_mm3 ?? 0),
-    check: "One solid; measured volume matches the design.",
-    next: suggestion(design),
+    check: !text ? "One solid; measured volume matches the design."
+      : text_style === "engraved" ? `One solid; the base matched the design's volume, then "${text}" was engraved ${ENGRAVE_MM} mm deep.`
+      : `The base matched the design's volume; "${text}" is raised ${RAISE_MM} mm as separate lettering bodies, which the STL includes.`,
+    ...(style ? { style } : {}),
+    next: change === "color" || change === "text"
+      ? "Say what changed in one sentence. Offer one A/B choice for the lettering or colours (for example red or white lettering). When the user is happy, call approve_design."
+      : suggestion(design),
   };
 }
 
@@ -397,6 +444,8 @@ export async function runCommand(type: string, args: Args) {
           holes: pick("holes", base?.holes ?? []), thickness_mm: pick("thickness_mm", base?.thickness_mm),
         });
         if ("ok" in design) return design;
+        const refused = engravedColor(design, args);
+        if (refused) return refused;
         return { ok: true, ...(await startDesign("design.revised", design)) };
       }
       const recipe = (args.recipe as string) || current?.recipe || "lanyard_badge";
@@ -407,6 +456,8 @@ export async function runCommand(type: string, args: Args) {
         base.stand_width_mm = current.params.badge_width_mm ?? badgeDefaults.badge_width_mm;
       const design = tryNormalize({ recipe, params: { ...base, ...pickParams(recipe, args) } });
       if ("ok" in design) return design;
+      const refused = engravedColor(design, args);
+      if (refused) return refused;
       return { ok: true, ...(await startDesign("design.revised", design)) };
     }
     case "approve_design": {
@@ -437,10 +488,13 @@ export async function runCommand(type: string, args: Args) {
             "Hello,",
             "",
             `We would like a quote to manufacture ${quantity} × ${name} in ${material}.`,
+            ...(colorWords(design) ? [`Colour: ${colorWords(design)}. The STL has no colour, so please match the filament to this.`] : []),
+            ...(decorOf(design).text ? [`Lettering: "${decorOf(design).text}", ${decorOf(design).text_style === "engraved"
+              ? `engraved ${ENGRAVE_MM} mm` : `raised ${RAISE_MM} mm`} on the top face.`] : []),
             `Revision ${approved.revision}; part volume ${(Math.round(build.volume_mm3 ?? 0) / 1000).toFixed(1)} cm³.`,
             design.recipe === "custom_part"
               ? `Flat part, ${design.params.thickness_mm} mm thick, ${design.params.outline_mm.length}-point outline, ${design.params.holes.length} through holes.`
-              : `Parameters: ${Object.entries(design.params).map(([k, v]) => `${k} ${v}`).join(", ")}.`,
+              : `Parameters: ${Object.entries(design.params).filter(([k]) => !["text", "text_height_mm", "text_style", "body_color", "text_color"].includes(k)).map(([k, v]) => `${k} ${v}`).join(", ")}.`,
             `The STL is attached (${approved.stl_file}).`,
             args.ship_to ? `Ship to: ${args.ship_to}.` : "",
             "",
@@ -458,11 +512,12 @@ export async function runCommand(type: string, args: Args) {
           next: "Send this email with your email integration and attach the STL file at attachment_path." };
       }
       const rate = MATERIALS[material.toLowerCase()] ?? MATERIALS.pla;
-      const cm3 = (build.volume_mm3 ?? 0) / 1000;
+      const cm3 = ((build.volume_mm3 ?? 0) + Math.max(0, build.lettering_mm3 ?? 0)) / 1000;
       const price = Math.round((6 + cm3 * rate * quantity + 7.5) * 100) / 100;
       const id = `FIK-${String(Date.now()).slice(-5)}`;
       const ship_to = String(args.ship_to || "the address on file");
-      session.order = { id, route: "3d_print", material, quantity, ship_to, price_usd: price, lead_time_days: 3,
+      const color = colorWords(design);
+      session.order = { id, route: "3d_print", material, ...(color ? { color } : {}), quantity, ship_to, price_usd: price, lead_time_days: 3,
         simulated: true, status: "Accepted", history: [] };
       session.stage = "ordered";
       for (const t of session.timers) clearTimeout(t);
@@ -550,6 +605,12 @@ export async function handle(type: string, args: Args, via: "voiceos" | "typed" 
 }
 
 function builtText(d: Design) {
+  const { text, text_style } = decorOf(d), colours = colorWords(d);
+  if (session.change === "color")
+    return `Recoloured${colours ? `: ${colours}` : ""}. Colour is for the preview and picks the filament. Another colour, or approve it?`;
+  if (session.change === "text")
+    return text ? `"${text}" is ${text_style === "engraved" ? "engraved into" : "raised on"} the top face${colours ? `, ${colours}` : ""}. Want different colours?`
+      : "Removed the lettering. Anything else to change?";
   return d.recipe === "lanyard_badge" ? "Your X26 lanyard badge is built and checked. Want me to turn it into a phone stand with a charging-cable channel?"
     : d.recipe === "phone_stand" ? "Your badge is now a phone stand. 60° or 70° viewing angle?"
     : "Built and checked. Thicker or thinner, or a different hole size?";

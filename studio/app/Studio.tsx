@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { decorOf, designTitle, normalize, placeText, profileFor, type Design } from "@/lib/recipes";
+import {
+  colorLabel, decorOf, designTitle, ENGRAVE_MM, normalize, placeText, profileFor, RAISE_MM, shapeKey, type Design,
+} from "@/lib/recipes";
 import MockDesign from "./MockDesign";
 import { applyColors, exportStl, playProfile, showAgentCursor, waitForSolid, type BuildResult, type SolidApi } from "@/lib/playback";
 import type { ChatCard, ChatEntry } from "./api/_lib/store";
@@ -19,18 +21,12 @@ type Stage = (typeof stages)[number];
 /** Same origin by default; set NEXT_PUBLIC_FIK_API only when the API runs elsewhere. */
 const apiBase = process.env.NEXT_PUBLIC_FIK_API ?? "";
 
-/** Everything but the colours: two designs with the same key share the same geometry. */
-const shapeKey = (design: Design) => {
-  const { body_color, text_color, ...rest } = design.params as Record<string, unknown>;
-  void body_color; void text_color;
-  return JSON.stringify([design.recipe, rest]);
-};
 const MOCK_MS = 2500;
 
 /** Readable key numbers for the spec card. */
 function specRows(design: Design): [string, string][] {
-  const { text, text_height_mm } = decorOf(design);
-  const extra: [string, string][] = text ? [["Text", `${text}${text_height_mm ? ` · ${text_height_mm} mm` : ""}, raised 1 mm`]] : [];
+  const { text, text_height_mm, text_style } = decorOf(design);
+  const extra: [string, string][] = text ? [["Text", `${text}${text_height_mm ? ` · ${text_height_mm} mm` : ""}, ${letteringWords(text_style)}`]] : [];
   return [...shapeRows(design), ...extra];
 }
 
@@ -48,7 +44,19 @@ function shapeRows(design: Design): [string, string][] {
   });
 }
 
-const DECOR = new Set(["text", "text_height_mm", "body_color", "text_color"]);
+const DECOR = new Set(["text", "text_height_mm", "text_style", "body_color", "text_color"]);
+const letteringWords = (style?: string) => style === "engraved" ? `engraved ${ENGRAVE_MM} mm` : `raised ${RAISE_MM} mm`;
+
+/** Where the lettering lands, for the mock drawing. Text that cannot fit was already refused by normalize. */
+function mockLabel(design: Design) {
+  const { text, text_height_mm, text_style, body_color, text_color } = decorOf(design);
+  if (!text) return undefined;
+  try {
+    const spot = placeText(profileFor(design), text, text_height_mm);
+    return { text, x: spot.center[0], y: spot.center[1], angle: spot.angle, height: spot.height,
+      color: text_style === "engraved" ? body_color : text_color };
+  } catch { return undefined; }
+}
 
 /** The instructions the live build follows, in plain words. */
 function buildSteps(design: Design) {
@@ -57,7 +65,8 @@ function buildSteps(design: Design) {
     `Sketch a ${plan.outline.length}-point outline`,
     `Extrude it ${plan.thickness_mm} mm`,
     plan.holes.length ? `Cut ${plan.holes.length} through hole${plan.holes.length === 1 ? "" : "s"}` : null,
-    decorOf(design).text ? `Raise "${decorOf(design).text}" 1 mm on the top face` : null,
+    decorOf(design).text ? `${decorOf(design).text_style === "engraved" ? `Engrave "${decorOf(design).text}" ${ENGRAVE_MM} mm into`
+      : `Raise "${decorOf(design).text}" ${RAISE_MM} mm on`} the top face` : null,
     "Check the solid's volume against the design",
   ].filter(Boolean) as string[];
 }
@@ -332,12 +341,13 @@ export default function Studio() {
 
 /** Preview colours. They pick the filament; the STL itself carries no colour. */
 function Swatches({ design }: { design: Design }) {
-  const { text, body_color, text_color } = decorOf(design);
-  const items = [["Body", body_color], ...(text ? [["Text", text_color]] : [])].filter(([, c]) => c) as [string, string][];
+  const { text, text_style, body_color, text_color } = decorOf(design);
+  const items = [["Body", body_color], ...(text && text_style !== "engraved" ? [["Text", text_color]] : [])]
+    .filter(([, c]) => c) as [string, string][];
   if (!items.length) return null;
   return (
     <div className={styles.swatches} aria-label="Preview colours">
-      {items.map(([k, c]) => <span key={k}><i style={{ background: c }} />{k} {c}</span>)}
+      {items.map(([k, c]) => <span key={k} title={c}><i style={{ background: c }} />{k} {colorLabel(c)}</span>)}
       <small>Colour is for the preview and picks the filament. The STL has no colour.</small>
     </div>
   );
@@ -352,7 +362,7 @@ function Card({ card, onSend, busy }: { card: ChatCard; onSend: (body: Record<st
         <dl className={styles.rows}>{specRows(d).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
         <Swatches design={d} />
         <ol className={styles.steps}>{buildSteps(d).map(s => <li key={s}>{s}</li>)}</ol>
-        <MockDesign plan={profileFor(d)} leaving={false} inline />
+        <MockDesign plan={profileFor(d)} leaving={false} inline label={mockLabel(d)} />
       </div>
     );
   }
@@ -380,7 +390,7 @@ function Card({ card, onSend, busy }: { card: ChatCard; onSend: (body: Record<st
     return (
       <div className={styles.card}>
         <div className={styles.cardHead}><strong>Order {o.id}</strong><span className={styles.badge}>Simulated</span></div>
-        <p className={styles.meta}>{o.quantity} × {o.material} · ${o.price_usd.toFixed(2)} · ships to {o.ship_to}</p>
+        <p className={styles.meta}>{o.quantity} × {o.material}{o.color ? ` in ${o.color}` : ""} · ${o.price_usd.toFixed(2)} · ships to {o.ship_to}</p>
         <p className={styles.orderStatus} aria-live="polite">{o.history.at(-1)?.status ?? "Placing the order"}</p>
         <ol className={styles.timeline}>{steps.map(s => <li key={s} data-done={reached.has(s) || undefined}>{s.replace(" by the print service", "")}</li>)}</ol>
       </div>

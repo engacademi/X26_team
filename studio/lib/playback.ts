@@ -1,9 +1,10 @@
 import { expectedVolume, type Profile } from "./profile";
-import type { TextPlacement } from "./recipes";
+import { ENGRAVE_MM, RAISE_MM, type TextPlacement } from "./recipes";
 
 export const LETTERING = "Lettering";
-export type Styling = { text?: string; placement?: TextPlacement; body_color?: string; text_color?: string };
-const RAISE_MM = 1;
+export type Styling = {
+  text?: string; text_style?: "engraved"; placement?: TextPlacement; body_color?: string; text_color?: string;
+};
 
 export type SolidApi = {
   request: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -93,9 +94,26 @@ export async function playProfile(
   const expected = expectedVolume(plan);
   if (Math.abs(body.volume_mm3 - expected) > Math.max(1, expected * 0.002))
     throw Error("The built model's volume does not match the design.");
-  let lettering_mm3: number | undefined;
+  let lettering_mm3: number | undefined, volume = body.volume_mm3;
   const { text, placement } = styling;
-  if (text && placement) {
+  if (text && placement && styling.text_style === "engraved") {
+    // Engraved: cut the letters into the top face. The base was checked above, so the cut must only remove material.
+    await step(`Engraving "${text}" ${ENGRAVE_MM} mm deep`, ["sketch.create top face", `sketch.text "${text}" ${placement.height} mm`,
+      "sketch.finish", `solid.extrude ${ENGRAVE_MM} mm, cut`], async () => {
+      await api.execute("sketch.create", {
+        plane: { origin: [0, 0, plan.thickness_mm], x_dir: [1, 0, 0], y_dir: [0, 1, 0] }, name: "Lettering sketch",
+      });
+      await api.execute("sketch.text", { text, at: placement.at, height: placement.height, align: "center", angle: placement.angle });
+      await api.execute("sketch.finish", {});
+      await api.execute("solid.extrude", { distance: ENGRAVE_MM, direction: "negative", operation: "cut" });
+    });
+    const after = (await api.request("document.inspect", { measure: true })) as Inspection;
+    const engraved = after.bodies[0]?.volume_mm3 ?? 0;
+    if (after.bodies.length !== 1 || after.timeline.some(f => f.error) || !(engraved < expected - 0.5) || !(engraved > expected * 0.5))
+      throw Error("The engraving did not cut cleanly into one solid.");
+    lettering_mm3 = engraved - expected;
+    volume = engraved;
+  } else if (text && placement) {
     // The base is checked against the design first; the lettering is its own raised body on the top face.
     await step(`Raising "${text}" ${RAISE_MM} mm`, ["sketch.create top face", `sketch.text "${text}" ${placement.height} mm`, "sketch.finish",
       `solid.extrude ${RAISE_MM} mm, new body ${LETTERING}`], async () => {
@@ -116,7 +134,7 @@ export async function playProfile(
   }
   await applyColors(api, plan.title, styling);
   await fit(api);
-  return { volume_mm3: body.volume_mm3, expected_volume_mm3: expected, bbox: body.bbox, lettering_mm3 } satisfies BuildResult;
+  return { volume_mm3: volume, expected_volume_mm3: expected, bbox: body.bbox, lettering_mm3 } satisfies BuildResult;
 }
 
 /**
