@@ -6,7 +6,7 @@ Fik is a standalone web app in this repository. It does not depend on EngAcademi
 
 ## The demo in one paragraph
 
-The presenter says to VoiceOS: "I want a phone stand for my desk. My phone is 9 millimeters thick in its case, I want it at about 65 degrees, and put the X26 logo on it." The Fik page, open full screen, starts drawing: a caption reads "Sketching the side profile", the outline appears in the CAD canvas, then "Extruding 90 mm" as the solid grows. VoiceOS shows a card with two choices, "60° or 70°?" and "Add a cable slot?", and each answer rebuilds the stand live. The presenter says "Looks good, approve it." Fik exports an STL. VoiceOS asks whether to 3D print it or have it manufactured. Choosing 3D print returns a quote and a delivery timeline that moves from accepted to printing to shipped. Choosing manufacture has VoiceOS email a request for quote, with the STL attached, to a manufacturer contact (a teammate's inbox in the video).
+The demo runs in two iterations: ideation, creation, then motion. First the presenter says to VoiceOS: "We're hosting the X26 hackathon. Make us a lanyard badge." The Fik page, open full screen, starts drawing: a caption reads "Sketching the badge outline", the outline appears in the CAD canvas, then "Extruding 3 mm" and "Cutting the lanyard hole". Fik then proposes an expansion: "Want me to turn it into a phone stand? I can angle the back, add a lip for your phone and run a channel for a charging cable." The presenter says "Yeah, let's do that. My phone is 9 millimeters thick in its case." The badge rebuilds live into a stand that still carries the lanyard channel. A VoiceOS card offers A/B choices such as "60° or 70°?", and each answer rebuilds it again. The presenter says "Looks good, approve it." Fik exports an STL. VoiceOS asks whether to 3D print it or have it manufactured. Choosing 3D print returns a quote and a delivery timeline that moves from accepted to printing to shipped. Choosing manufacture has VoiceOS email a request for quote, with the STL attached, to a manufacturer contact (a teammate's inbox in the video).
 
 ## How the plan maps to the rubric
 
@@ -42,15 +42,26 @@ VoiceOS's own agent turns speech into tool arguments that match each tool's JSON
 
 Fik embeds **SolidCraft**, the open-source browser CAD app ([tangency-labs/solidcraft](https://github.com/tangency-labs/solidcraft)), in an iframe and drives it through its `window.solidcraft` API (`request` and `execute`). The stock web release exposes this API; EngAcademi's patch only rebrands it. Commands the inspected EngAcademi code already uses include `sketch.create`, `sketch.insert_dxf`, `sketch.finish`, `solid.extrude`, `document.inspect` and `document.export`.
 
-The phone stand is a **recipe**: code that turns a small parameter set into a fixed command sequence. The core shape is one side-profile polygon (base, lip and angled back) extruded across the stand's width. EngAcademi already runs that same sketch-and-extrude path reliably.
+Each design is a **recipe**: code that turns a small parameter set into a fixed command sequence. Both recipes reduce to one polygon outline with circular through holes, extruded. EngAcademi already runs that same sketch, extrude and cut path reliably.
+
+The `lanyard_badge` recipe is a rounded badge outline seen face on, with a lanyard hole near the top.
+
+| Parameter | Range | Default | Effect |
+| --- | --- | --- | --- |
+| `badge_width_mm` | 40 to 80 | 54 | Badge width |
+| `badge_height_mm` | 60 to 110 | 86 | Badge height |
+| `thickness_mm` | 2 to 5 | 3 | Extrusion depth |
+
+The `phone_stand` recipe is the same badge turned into a stand: a side profile (foot, front lip, phone slot and angled back) extruded across the badge width. A hole near the top of the back becomes the lanyard channel, and a second hole through the base wedge is the charging-cable channel.
 
 | Parameter | Range | Default | Effect |
 | --- | --- | --- | --- |
 | `device_thickness_mm` | 6 to 16 | 9 | Slot width, plus 1 mm clearance |
-| `viewing_angle_deg` | 50 to 80 | 65 | Angle of the back support |
-| `stand_width_mm` | 60 to 120 | 90 | Extrusion length |
-| `cable_slot` | true or false | false | Cutout through the lip |
-| `logo_text` | "X26" or empty | "X26" | Logo cut through the back support (stretch) |
+| `viewing_angle_deg` | 55 to 75 | 65 | Angle of the back support from horizontal |
+| `stand_width_mm` | 40 to 120 | 54 | Extrusion length; defaults to the badge width |
+| `cable_channel` | true or false | true | Charging-cable channel through the base |
+
+Hollowing the back and an X26 logo cut are stretch goals; shelling in SolidCraft is untested.
 
 Playback sends the commands one at a time with a short pause and a caption for each, so viewers see the sketch, the extrusion and each cut. A revision replays the recipe from an empty document with the new parameters.
 
@@ -64,7 +75,7 @@ Facts to verify in the first hour:
 
 | Tool | Arguments | Confirmation card | Result |
 | --- | --- | --- | --- |
-| `design_object` | `brief`, the recipe parameters | Yes. Editable fields for thickness, angle and width; the brief shown as text | Waits up to 20 s for the build to finish, then returns the revision, a summary and the next A/B question |
+| `design_object` | `brief`, `recipe` (`lanyard_badge` or `phone_stand`), its parameters | Yes. Editable fields for thickness, angle and width; the brief shown as text | Waits up to 20 s for the build to finish, then returns the revision, a summary and the next A/B question |
 | `revise_design` | Changed parameters only | Yes. `select` fields carry the A/B choices, for example angle 60 or 70 | New revision and summary after the rebuild |
 | `approve_design` | `revision` | Yes | STL link and model stats |
 | `fabricate` | `revision`, `route` (`3d_print` or `manufacture`), `quantity`, `material`, `ship_to` | Yes. Editable quantity, material and address | For printing, a quote and order ID. For manufacture, a request-for-quote draft with subject, body and STL link for VoiceOS to email |
@@ -105,23 +116,22 @@ Both coding models work in this repository. Agree the contract first: `contracts
 
 | Time | Work | Done when |
 | --- | --- | --- |
-| 11:45 to 12:00 | Kickoff. Lock the phone stand parameters, the contract files and the SolidCraft licence decision. Scaffold the Next.js app. | Contract files merged |
-| 12:00 to 1:15 | Slice 1. Model B plays the recipe into SolidCraft from hard-coded parameters, with captions. Model A gets `design_object` passing `bun verify.ts` and posting to the API, with SSE reaching the page. | A real spoken request builds the stand live on screen |
-| 1:15 to 2:15 | Slice 2. `revise_design` with A/B cards, `approve_design`, STL export. | Saying "70 degrees" rebuilds it; approval produces a downloadable STL |
+| 11:45 to 12:00 | Kickoff. Lock the recipe parameters, the contract files and the SolidCraft licence decision. Scaffold the Next.js app. | Contract files merged |
+| 12:00 to 1:15 | Slice 1. Model B plays the recipe into SolidCraft from hard-coded parameters, with captions. Model A gets `design_object` passing `bun verify.ts` and posting to the API, with SSE reaching the page. | A real spoken request builds the badge live on screen |
+| 1:15 to 2:15 | Slice 2. `revise_design` with A/B cards, `approve_design`, STL export. | Turning the badge into a stand and saying "70 degrees" rebuild it; approval produces a downloadable STL |
 | 2:15 to 2:50 | Slice 3. `fabricate` for both routes, status timeline, request-for-quote email. | Both routes work end to end by voice |
 | 2:50 | Feature freeze. Only blocker fixes after this. | |
 | 2:50 to 3:10 | Rehearse the script three times. Record a clean replay run as the fallback. | Script runs without a stop |
 | 3:10 to 3:40 | Record the demo video, two or three takes. | One full take with no failures |
 | 3:40 to 3:55 | Trim, add captions or voiceover, upload and submit. | Submitted before 4:00 |
 
-If a slice runs late, cut in this order: the logo, the screenshot in the card, the real print quote (use the simulated provider), the cable slot. Never cut the live build or the approval step.
+If a slice runs late, cut in this order: the logo, the screenshot in the card, the real print quote (use the simulated provider), the cable channel. Never cut the live build or the approval step.
 
 ## Decisions for kickoff
 
-1. Phone stand as the demo object, with the parameters above.
-2. Accept the SolidCraft brand-licence approach above, or pick another engine before 12:00.
-3. Who owns Model A and Model B, and which persons take roles 1 to 3.
-4. The manufacturer contact address used in the video.
+Settled: the demo is the lanyard badge that becomes a phone stand, and the team accepts the SolidCraft brand-licence approach above. Model B and Person 1 start first; Person 2 follows.
+
+Still open: who owns Model A, and the manufacturer contact address used in the video.
 
 ## After the hackathon
 
