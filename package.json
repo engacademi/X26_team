@@ -1,0 +1,28 @@
+{
+  "name": "fik-studio",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "demo:setup": "npm ci && npm ci --prefix voiceos-stand && npm run build && node scripts/setup.mjs",
+    "predev": "node scripts/setup.mjs && node scripts/setup-cad.mjs",
+    "dev": "next dev --hostname 127.0.0.1",
+    "prebuild": "node scripts/setup-cad.mjs",
+    "build": "next build",
+    "prestart": "node scripts/setup.mjs",
+    "start": "next start --hostname 127.0.0.1",
+    "test": "node --test tests/*.test.mjs",
+    "voiceos:key": "node scripts/setup.mjs --show-key"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "jszip": "^3.10.2"
+  }
+}

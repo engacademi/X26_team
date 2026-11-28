@@ -1,0 +1,657 @@
+{
+  "schemaVersion": 1,
+  "id": "org.engacademi.fik",
+  "version": "0.1.0",
+  "name": "Fik",
+  "summary": "Describe a physical object and watch Fik build it in CAD, then 3D print it or have it made.",
+  "description": "Fik turns a spoken idea into an editable CAD model, built step by step on screen in Fik Studio. Approve it, then send it to a 3D print service (simulated for the X26 hackathon demo) or draft a request for quote to a manufacturer.",
+  "categories": [
+    "design",
+    "maker",
+    "hackathon"
+  ],
+  "publisher": {
+    "id": "engacademi",
+    "name": "Eng Academi"
+  },
+  "runtime": {
+    "kind": "local-mcp",
+    "command": "bun",
+    "args": [
+      "server.ts"
+    ]
+  },
+  "auth": {
+    "kind": "apiKey",
+    "fields": [
+      {
+        "key": "FIK_DEV_TOKEN",
+        "label": "Fik dev token",
+        "secret": true,
+        "placeholder": "the FIK_DEV_TOKEN from studio/.env.local",
+        "required": true
+      }
+    ]
+  },
+  "preferences": [
+    {
+      "name": "FIK_API_URL",
+      "title": "Fik Studio URL",
+      "description": "Where Fik Studio runs (npm run dev in studio/).",
+      "type": "text",
+      "default": "http://localhost:3100"
+    }
+  ],
+  "permissions": [
+    {
+      "kind": "network",
+      "domains": [
+        "localhost",
+        "127.0.0.1"
+      ]
+    }
+  ],
+  "asr": {
+    "vocabulary": [
+      "Fik",
+      "PETG",
+      "PLA",
+      "STL",
+      "X26",
+      "bracket",
+      "coaster",
+      "keychain",
+      "lanyard",
+      "phone stand"
+    ]
+  },
+  "tools": [
+    {
+      "name": "design_object",
+      "title": "Design in Fik",
+      "description": "Design a new physical object and build it live in CAD in Fik Studio. Use when the user describes something they want made, such as a lanyard badge for an event or a phone stand. This tool makes two ready designs: lanyard_badge and phone_stand. For any other object, use design_custom_part. Waits for the build and returns its measured result. After a badge is built, propose turning it into a phone stand with an angled back, a phone slot and a charging-cable channel.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "type": "string",
+            "description": "The user's description of what they want, in their words."
+          },
+          "recipe": {
+            "type": "string",
+            "enum": [
+              "lanyard_badge",
+              "phone_stand"
+            ],
+            "description": "lanyard_badge for a badge or tag on a lanyard; phone_stand for a stand that holds a phone (it keeps a lanyard channel)."
+          },
+          "badge_width_mm": {
+            "type": "number",
+            "description": "Badge width in mm, 40 to 80 (default 54). lanyard_badge only."
+          },
+          "badge_height_mm": {
+            "type": "number",
+            "description": "Badge height in mm, 60 to 110 (default 86). lanyard_badge only."
+          },
+          "thickness_mm": {
+            "type": "number",
+            "description": "Badge thickness in mm, 2 to 5 (default 3). lanyard_badge only."
+          },
+          "device_thickness_mm": {
+            "type": "number",
+            "description": "Phone thickness in its case, in mm, 6 to 16 (default 9). phone_stand only."
+          },
+          "viewing_angle_deg": {
+            "type": "number",
+            "description": "Back support angle from horizontal in degrees, 55 to 75 (default 65). phone_stand only."
+          },
+          "stand_width_mm": {
+            "type": "number",
+            "description": "Stand width in mm, 40 to 120 (defaults to the badge width). phone_stand only."
+          },
+          "cable_channel": {
+            "type": "boolean",
+            "description": "Charging-cable channel through the base (default true). phone_stand only."
+          }
+        },
+        "required": [
+          "brief",
+          "recipe"
+        ]
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Design in Fik",
+          "children": [
+            {
+              "type": "text",
+              "text": "{{brief}}"
+            },
+            {
+              "type": "select",
+              "bind": "{{recipe}}",
+              "label": "Make",
+              "options": [
+                {
+                  "label": "X26 lanyard badge",
+                  "value": "lanyard_badge"
+                },
+                {
+                  "label": "Lanyard phone stand",
+                  "value": "phone_stand"
+                }
+              ]
+            },
+            {
+              "type": "textField",
+              "bind": "{{device_thickness_mm}}",
+              "label": "Phone thickness in case (mm)",
+              "visibleIf": "{{device_thickness_mm}}"
+            },
+            {
+              "type": "select",
+              "bind": "{{viewing_angle_deg}}",
+              "label": "Viewing angle",
+              "visibleIf": "{{viewing_angle_deg}}",
+              "options": [
+                {
+                  "label": "55°",
+                  "value": 55
+                },
+                {
+                  "label": "60°",
+                  "value": 60
+                },
+                {
+                  "label": "65°",
+                  "value": 65
+                },
+                {
+                  "label": "70°",
+                  "value": 70
+                },
+                {
+                  "label": "75°",
+                  "value": 75
+                }
+              ]
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Build it",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "design_custom_part",
+      "title": "Design a custom part",
+      "description": "Design any flat object the user describes and build it live in CAD in Fik Studio: keychains, tags, coasters, brackets, signs, clips, plates, guitar picks. Use this when the request is not the X26 lanyard badge or phone stand. You are the designer: turn the description into one flat outline with optional round through holes, cut from sheet stock. Rules: all values in millimetres; origin at the bottom-left; list the closed outline once, in order around the shape, without repeating the first point and without edges crossing; at most 32 points; approximate curves and rounded corners with short straight segments (3 to 4 per corner); keep every hole at least 1 mm plus its radius away from every edge and from other holes. Typical sizes: keychain 40 to 60 mm long, coaster about 90 mm across, bracket 40 to 80 mm. Use 3 mm thickness unless the user says otherwise. The page first shows a 2D mock design, then builds the model step by step. If the result has ok false, fix the shape exactly as its reason says and call this tool again.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "type": "string",
+            "description": "The user's description of what they want, in their words."
+          },
+          "title": {
+            "type": "string",
+            "description": "Short name for the part, for example 'X26 keychain tag'."
+          },
+          "size_summary": {
+            "type": "string",
+            "description": "One line shown to the user, for example '50 × 30 mm, 3 mm thick, one 5 mm ring hole'."
+          },
+          "outline_mm": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 3,
+            "maxItems": 32,
+            "description": "Closed outline as [x, y] points in mm, in order, first point not repeated."
+          },
+          "holes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x_mm": {
+                  "type": "number"
+                },
+                "y_mm": {
+                  "type": "number"
+                },
+                "diameter_mm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x_mm",
+                "y_mm",
+                "diameter_mm"
+              ]
+            },
+            "maxItems": 12,
+            "description": "Round through holes: centre x_mm, y_mm and diameter_mm. Empty list for none."
+          },
+          "thickness_mm": {
+            "type": "number",
+            "description": "Sheet thickness in mm, 1 to 20 (default 3)."
+          }
+        },
+        "required": [
+          "brief",
+          "title",
+          "outline_mm"
+        ]
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Design a custom part",
+          "children": [
+            {
+              "type": "text",
+              "text": "{{brief}}"
+            },
+            {
+              "type": "text",
+              "text": "{{size_summary}}"
+            },
+            {
+              "type": "textField",
+              "bind": "{{title}}",
+              "label": "Name"
+            },
+            {
+              "type": "textField",
+              "bind": "{{thickness_mm}}",
+              "label": "Thickness (mm)"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Draft and build it",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "revise_design",
+      "title": "Revise the design",
+      "description": "Change the current Fik design and rebuild it live. Use when the user wants to change it, answers an A/B question (for example 60 or 70 degrees, with or without a cable channel), or agrees to turn the badge into a phone stand (recipe phone_stand). Pass only the values that change. Offer the user one A/B choice at a time. For a custom part, pass only what changes: thickness_mm, title, or a full replacement outline_mm and holes following the design_custom_part rules. If the result has ok false, fix the shape as its reason says and call again.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "change_summary": {
+            "type": "string",
+            "description": "One short sentence describing the change, shown to the user."
+          },
+          "recipe": {
+            "type": "string",
+            "enum": [
+              "lanyard_badge",
+              "phone_stand",
+              "custom_part"
+            ],
+            "description": "lanyard_badge, phone_stand, or custom_part for a part designed with design_custom_part. Omit to keep the current kind."
+          },
+          "badge_width_mm": {
+            "type": "number",
+            "description": "Badge width in mm, 40 to 80 (default 54). lanyard_badge only."
+          },
+          "badge_height_mm": {
+            "type": "number",
+            "description": "Badge height in mm, 60 to 110 (default 86). lanyard_badge only."
+          },
+          "thickness_mm": {
+            "type": "number",
+            "description": "Thickness in mm: lanyard_badge 2 to 5, custom_part 1 to 20."
+          },
+          "device_thickness_mm": {
+            "type": "number",
+            "description": "Phone thickness in its case, in mm, 6 to 16 (default 9). phone_stand only."
+          },
+          "viewing_angle_deg": {
+            "type": "number",
+            "description": "Back support angle from horizontal in degrees, 55 to 75 (default 65). phone_stand only."
+          },
+          "stand_width_mm": {
+            "type": "number",
+            "description": "Stand width in mm, 40 to 120 (defaults to the badge width). phone_stand only."
+          },
+          "cable_channel": {
+            "type": "boolean",
+            "description": "Charging-cable channel through the base (default true). phone_stand only."
+          },
+          "title": {
+            "type": "string",
+            "description": "custom_part only: a new name for the part."
+          },
+          "outline_mm": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 3,
+            "maxItems": 32,
+            "description": "custom_part only: a full replacement outline, same rules as design_custom_part."
+          },
+          "holes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "x_mm": {
+                  "type": "number"
+                },
+                "y_mm": {
+                  "type": "number"
+                },
+                "diameter_mm": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "x_mm",
+                "y_mm",
+                "diameter_mm"
+              ]
+            },
+            "maxItems": 12,
+            "description": "custom_part only: the full replacement list of holes."
+          }
+        },
+        "required": [
+          "change_summary"
+        ]
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Revise the design",
+          "children": [
+            {
+              "type": "text",
+              "text": "{{change_summary}}"
+            },
+            {
+              "type": "select",
+              "bind": "{{recipe}}",
+              "label": "Make",
+              "options": [
+                {
+                  "label": "X26 lanyard badge",
+                  "value": "lanyard_badge"
+                },
+                {
+                  "label": "Lanyard phone stand",
+                  "value": "phone_stand"
+                }
+              ]
+            },
+            {
+              "type": "textField",
+              "bind": "{{device_thickness_mm}}",
+              "label": "Phone thickness in case (mm)",
+              "visibleIf": "{{device_thickness_mm}}"
+            },
+            {
+              "type": "select",
+              "bind": "{{viewing_angle_deg}}",
+              "label": "Viewing angle",
+              "visibleIf": "{{viewing_angle_deg}}",
+              "options": [
+                {
+                  "label": "55°",
+                  "value": 55
+                },
+                {
+                  "label": "60°",
+                  "value": 60
+                },
+                {
+                  "label": "65°",
+                  "value": 65
+                },
+                {
+                  "label": "70°",
+                  "value": 70
+                },
+                {
+                  "label": "75°",
+                  "value": 75
+                }
+              ]
+            },
+            {
+              "type": "toggle",
+              "bind": "{{cable_channel}}",
+              "label": "Charging-cable channel"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Rebuild",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "approve_design",
+      "title": "Approve and export",
+      "description": "Approve the current Fik design and export its STL for manufacturing. Use when the user says it looks good, approves it, or is ready to make it. Afterwards ask whether to 3D print it or have it fully manufactured.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Approve this design",
+          "children": [
+            {
+              "type": "text",
+              "text": "Freeze the current revision and export the STL."
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Approve and export",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "fabricate",
+      "title": "Make it",
+      "description": "Send the approved Fik design to be made. route 3d_print gets a print quote and places a print order with shipping (a simulated print service for the demo; say so). route manufacture drafts a request-for-quote email to a manufacturer; then send that email with the user's email integration. Use after approve_design when the user chooses how to make it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "route": {
+            "type": "string",
+            "enum": [
+              "3d_print",
+              "manufacture"
+            ],
+            "description": "3d_print for a 3D print order shipped home; manufacture for a request for quote to a manufacturer."
+          },
+          "quantity": {
+            "type": "number",
+            "description": "How many to make (default 1)."
+          },
+          "material": {
+            "type": "string",
+            "enum": [
+              "PLA",
+              "PETG",
+              "Resin"
+            ],
+            "description": "Print material (default PLA)."
+          },
+          "ship_to": {
+            "type": "string",
+            "description": "Shipping address or name for delivery."
+          },
+          "to": {
+            "type": "string",
+            "description": "Manufacturer email address, for route manufacture."
+          }
+        },
+        "required": [
+          "route"
+        ]
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Make it",
+          "children": [
+            {
+              "type": "select",
+              "bind": "{{route}}",
+              "label": "How",
+              "options": [
+                {
+                  "label": "3D print and ship",
+                  "value": "3d_print"
+                },
+                {
+                  "label": "Manufacture (request a quote)",
+                  "value": "manufacture"
+                }
+              ]
+            },
+            {
+              "type": "textField",
+              "bind": "{{quantity}}",
+              "label": "Quantity"
+            },
+            {
+              "type": "select",
+              "bind": "{{material}}",
+              "label": "Material",
+              "options": [
+                {
+                  "label": "PLA",
+                  "value": "PLA"
+                },
+                {
+                  "label": "PETG",
+                  "value": "PETG"
+                },
+                {
+                  "label": "Resin",
+                  "value": "Resin"
+                }
+              ]
+            },
+            {
+              "type": "textField",
+              "bind": "{{ship_to}}",
+              "label": "Ship to"
+            },
+            {
+              "type": "textField",
+              "bind": "{{to}}",
+              "label": "Manufacturer email",
+              "visibleIf": "{{to}}"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Send it",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "get_status",
+      "title": "Fik status",
+      "description": "Check the current Fik design, its revision, whether it is approved, and the latest order or shipping status. Use when the user asks where things are, what was built, or how the order is going.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

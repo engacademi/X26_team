@@ -1,0 +1,449 @@
+{
+  "schemaVersion": 1,
+  "id": "com.engacademi.fik",
+  "name": "Fik",
+  "version": "1.0.0",
+  "summary": "Build a fitted phone stand by voice, review its STL and choose fabrication.",
+  "publisher": {
+    "name": "EngAcademi",
+    "id": "engacademi"
+  },
+  "runtime": {
+    "kind": "local-mcp",
+    "command": "bun",
+    "args": [
+      "server.ts"
+    ]
+  },
+  "permissions": [
+    {
+      "kind": "network",
+      "domains": [
+        "127.0.0.1",
+        "localhost"
+      ]
+    }
+  ],
+  "auth": {
+    "kind": "apiKey",
+    "fields": [
+      {
+        "key": "FIK_DEV_TOKEN",
+        "label": "Fik demo key",
+        "secret": true,
+        "description": "On the demo machine, run npm run voiceos:key in X26_team."
+      }
+    ]
+  },
+  "preferences": [
+    {
+      "name": "FIK_PORT",
+      "title": "Local studio port",
+      "type": "number",
+      "default": "3000"
+    }
+  ],
+  "asr": {
+    "vocabulary": [
+      "Fik",
+      "X26",
+      "STL",
+      "PETG",
+      "SolidCraft"
+    ]
+  },
+  "tools": [
+    {
+      "name": "design_object",
+      "title": "Build a phone stand",
+      "description": "Create a new parametric phone stand when the user describes one. Pass the user's brief and any stated measurements. Read back the dimensions and ask the next design question.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brief": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The user's design request in their words."
+          },
+          "device_thickness_mm": {
+            "type": "number",
+            "description": "Device and case thickness, 6–16 mm. Default 9."
+          },
+          "viewing_angle_deg": {
+            "type": "number",
+            "description": "Back support angle from the desk, 50–80 degrees. Default 65."
+          },
+          "stand_width_mm": {
+            "type": "number",
+            "description": "Stand width, 60–120 mm. Default 90."
+          },
+          "cable_slot": {
+            "type": "boolean",
+            "description": "Cut a charging cable opening."
+          },
+          "logo_text": {
+            "type": "string",
+            "enum": [
+              "",
+              "X26"
+            ],
+            "description": "Request the X26 logo, or an empty string for an unbranded stand."
+          }
+        },
+        "required": [
+          "brief"
+        ],
+        "additionalProperties": false
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Build a phone stand",
+          "children": [
+            {
+              "type": "textField",
+              "bind": "{{brief}}",
+              "label": "Design brief",
+              "required": true,
+              "multiline": true
+            },
+            {
+              "type": "textField",
+              "bind": "{{device_thickness_mm}}",
+              "label": "Phone thickness (mm)"
+            },
+            {
+              "type": "textField",
+              "bind": "{{stand_width_mm}}",
+              "label": "Stand width (mm)"
+            },
+            {
+              "type": "textField",
+              "bind": "{{viewing_angle_deg}}",
+              "label": "Viewing angle (°)"
+            },
+            {
+              "type": "toggle",
+              "bind": "{{cable_slot}}",
+              "label": "Cable opening"
+            },
+            {
+              "type": "select",
+              "bind": "{{logo_text}}",
+              "label": "Logo",
+              "options": [
+                {
+                  "label": "X26",
+                  "value": "X26"
+                },
+                {
+                  "label": "None",
+                  "value": ""
+                }
+              ]
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Build stand",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "revise_design",
+      "title": "Revise the stand",
+      "description": "Change only requested parameters on the current phone stand. Use for answers to angle, cable opening and fit questions. Include the last known revision when available.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The current revision number returned by Fik."
+          },
+          "device_thickness_mm": {
+            "type": "number",
+            "description": "Device and case thickness, 6–16 mm. Default 9."
+          },
+          "viewing_angle_deg": {
+            "type": "number",
+            "description": "Back support angle from the desk, 50–80 degrees. Default 65."
+          },
+          "stand_width_mm": {
+            "type": "number",
+            "description": "Stand width, 60–120 mm. Default 90."
+          },
+          "cable_slot": {
+            "type": "boolean",
+            "description": "Cut a charging cable opening."
+          },
+          "logo_text": {
+            "type": "string",
+            "enum": [
+              "",
+              "X26"
+            ],
+            "description": "Request the X26 logo, or an empty string for an unbranded stand."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Revise the stand",
+          "children": [
+            {
+              "type": "select",
+              "bind": "{{viewing_angle_deg}}",
+              "label": "Viewing angle",
+              "options": [
+                {
+                  "label": "60°",
+                  "value": "60"
+                },
+                {
+                  "label": "65°",
+                  "value": "65"
+                },
+                {
+                  "label": "70°",
+                  "value": "70"
+                }
+              ]
+            },
+            {
+              "type": "toggle",
+              "bind": "{{cable_slot}}",
+              "label": "Cable opening"
+            },
+            {
+              "type": "textField",
+              "bind": "{{device_thickness_mm}}",
+              "label": "Phone thickness (mm)"
+            },
+            {
+              "type": "textField",
+              "bind": "{{stand_width_mm}}",
+              "label": "Stand width (mm)"
+            },
+            {
+              "type": "select",
+              "bind": "{{logo_text}}",
+              "label": "Logo",
+              "options": [
+                {
+                  "label": "X26",
+                  "value": "X26"
+                },
+                {
+                  "label": "None",
+                  "value": ""
+                }
+              ]
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Rebuild",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "approve_design",
+      "title": "Approve this revision",
+      "description": "Approve the exact finished revision the user reviewed and release its STL for download. Ask for approval after its build completes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The current revision number returned by Fik."
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "additionalProperties": false
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Approve this revision",
+          "children": [
+            {
+              "type": "text",
+              "text": "Release revision {{revision}} as a downloadable STL?"
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Approve STL",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "fabricate",
+      "title": "Choose fabrication",
+      "description": "Use after design approval. Create a simulated 3D print quote and order, or prepare a manufacturer RFQ draft and local STL attachment. Email delivery requires a separate email action.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The current revision number returned by Fik."
+          },
+          "route": {
+            "type": "string",
+            "enum": [
+              "3d_print",
+              "manufacture"
+            ],
+            "description": "Simulated print or draft a manufacturer quote request."
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Number of units, 1–100."
+          },
+          "material": {
+            "type": "string",
+            "description": "For simulated printing choose PLA, PETG or ABS. RFQs can request other materials."
+          },
+          "ship_to": {
+            "type": "string",
+            "description": "Delivery destination, such as a city and postal code for the demo."
+          }
+        },
+        "required": [
+          "revision",
+          "route",
+          "quantity",
+          "material",
+          "ship_to"
+        ],
+        "additionalProperties": false
+      },
+      "confirmation": {
+        "schemaVersion": 1,
+        "root": {
+          "type": "card",
+          "title": "Choose fabrication",
+          "children": [
+            {
+              "type": "text",
+              "text": "Revision {{revision}}"
+            },
+            {
+              "type": "select",
+              "bind": "{{route}}",
+              "label": "Route",
+              "options": [
+                {
+                  "label": "Simulated 3D print",
+                  "value": "3d_print"
+                },
+                {
+                  "label": "Manufacturer RFQ draft",
+                  "value": "manufacture"
+                }
+              ]
+            },
+            {
+              "type": "textField",
+              "bind": "{{quantity}}",
+              "label": "Quantity",
+              "required": true
+            },
+            {
+              "type": "textField",
+              "bind": "{{material}}",
+              "label": "Material",
+              "required": true
+            },
+            {
+              "type": "textField",
+              "bind": "{{ship_to}}",
+              "label": "Delivery destination",
+              "required": true
+            }
+          ],
+          "footer": [
+            {
+              "type": "actions",
+              "items": [
+                {
+                  "label": "Cancel",
+                  "role": "cancel"
+                },
+                {
+                  "label": "Prepare fabrication",
+                  "role": "confirm",
+                  "color": "accent"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "get_status",
+      "title": "Studio status",
+      "description": "Read the current stage, revision, build status, approved STL and latest simulated order milestone.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

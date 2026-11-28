@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "description": "Development-only sample inputs used by bun verify.ts. get_status is safe to call any time; the others drive a running Fik Studio and run only with FIK_VERIFY_LIVE=1.",
+  "tools": {
+    "get_status": {
+      "args": {},
+      "expectedGlanceBlocks": 2
+    }
+  }
+}
