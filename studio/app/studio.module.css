@@ -127,3 +127,4 @@
 .swatches span { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono), ui-monospace, monospace; font-size: 12px; }
 .swatches i { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, .15); display: inline-block; }
 .swatches small { flex-basis: 100%; color: var(--ink-3); font-size: 12px; }
+.mockText { font-weight: 600; letter-spacing: .02em; paint-order: stroke; stroke: rgba(143, 168, 255, .55); stroke-width: .25px; }

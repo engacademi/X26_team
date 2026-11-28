@@ -2,7 +2,11 @@ import type { Profile } from "@/lib/profile";
 import styles from "./studio.module.css";
 
 /** 2D drawing of the profile with overall size and hole diameters, shown before the CAD build. */
-export default function MockDesign({ plan, leaving, inline = false }: { plan: Profile; leaving: boolean; inline?: boolean }) {
+export type MockLabel = { text: string; x: number; y: number; angle: number; height: number; color?: string };
+
+export default function MockDesign({ plan, leaving, inline = false, label }: {
+  plan: Profile; leaving: boolean; inline?: boolean; label?: MockLabel;
+}) {
   const xs = plan.outline.map(p => p[0]), ys = plan.outline.map(p => p[1]);
   const minX = Math.min(...xs), minY = Math.min(...ys);
   const w = Math.max(...xs) - minX, h = Math.max(...ys) - minY;
@@ -32,6 +36,12 @@ export default function MockDesign({ plan, leaving, inline = false }: { plan: Pr
             </text>
           </g>
         ))}
+        {label && (
+          <text x={label.x} y={fy(label.y)} fontSize={label.height} textAnchor="middle" dominantBaseline="central"
+            transform={`rotate(${-label.angle} ${label.x} ${fy(label.y)})`} fill={label.color ?? "#8FA8FF"} className={styles.mockText}>
+            {label.text}
+          </text>
+        )}
         <line x1={minX} x2={minX + w} y1={minY + h + pad * 0.45} y2={minY + h + pad * 0.45} className={styles.mockDim} strokeWidth={Math.max(w, h) * 0.004} />
         <text x={minX + w / 2} y={minY + h + pad * 0.45 + font * 1.3} fontSize={font} textAnchor="middle" className={styles.mockLabel}>{fmt(w)} mm</text>
         <line y1={minY} y2={minY + h} x1={minX - pad * 0.45} x2={minX - pad * 0.45} className={styles.mockDim} strokeWidth={Math.max(w, h) * 0.004} />

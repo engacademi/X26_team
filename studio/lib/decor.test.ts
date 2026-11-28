@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { inside } from "./profile";
-import { COLORS, normalize, normalizeDecor, parseColor, placeText, profileFor, type Design } from "./recipes";
+import { colorLabel, colorWords, COLORS, normalize, normalizeDecor, parseColor, placeText, profileFor, shapeKey, type Design } from "./recipes";
+import { styleArgs } from "./style-words";
 
 describe("colours", () => {
   it("reads names, presets and hex codes", () => {
@@ -29,6 +30,23 @@ describe("text and colour on a design", () => {
     expect(revised.params).toMatchObject({ text: "TERMINAL X26", viewing_angle_deg: 70, body_color: COLORS.white, text_color: "#E5243B" });
   });
 
+  it("engraves on request, and engraved letters take the body colour", () => {
+    expect(normalizeDecor({ text: "HI", text_style: "engrave", text_color: "red" })).toEqual({ text: "HI", text_style: "engraved" });
+    expect(normalizeDecor({ text: "TERMINAL X26", text_style: "engraved" })).toEqual({ text: "TERMINAL X26", text_style: "engraved", body_color: "#0B0B0D" });
+    expect(normalizeDecor({ text: "HI", text_style: "raised" })).toEqual({ text: "HI" });
+    expect(() => normalizeDecor({ text: "HI", text_style: "glowing" })).toThrow(/raised or engraved/);
+  });
+
+  it("names colours for the card and the order, and ignores colour when comparing shapes", () => {
+    const terminal = normalize({ recipe: "lanyard_badge", params: { text: "TERMINAL X26" } });
+    expect(colorLabel("#E5243B")).toBe("terminal red");
+    expect(colorLabel("#123456")).toBe("#123456");
+    expect(colorWords(terminal)).toBe("terminal black body, terminal red lettering");
+    const white = normalize({ recipe: "lanyard_badge", params: { ...terminal.params, body_color: "white" } });
+    expect(shapeKey(white)).toBe(shapeKey(terminal));
+    expect(shapeKey(normalize({ recipe: "lanyard_badge", params: { ...terminal.params, text: "X26" } }))).not.toBe(shapeKey(terminal));
+  });
+
   it("refuses text that cannot fit", () => {
     const tiny = { recipe: "custom_part", params: { outline_mm: [[0, 0], [12, 0], [12, 8], [0, 8]], text: "TERMINAL X26 HACKATHON" } };
     expect(() => normalize(tiny)).toThrow(/does not fit/);
@@ -53,4 +71,25 @@ describe("text and colour on a design", () => {
       }
     });
   }
+});
+
+describe("typed lettering and colour requests", () => {
+  it("reads text, colours and their targets", () => {
+    expect(styleArgs("Put TERMINAL X26 on it")).toEqual({ text: "TERMINAL X26" });
+    expect(styleArgs("add TERMINAL X26")).toEqual({ text: "TERMINAL X26" });
+    expect(styleArgs("Change the text to HELLO")).toEqual({ text: "HELLO" });
+    expect(styleArgs("put RED TEAM on the badge")).toEqual({ text: "RED TEAM" });
+    expect(styleArgs("make it black")).toEqual({ color: "black" });
+    expect(styleArgs("change the colour to terminal red")).toEqual({ color: "terminal red" });
+    expect(styleArgs("make the text red")).toEqual({ text_color: "red" });
+    expect(styleArgs("change the text to red")).toEqual({ text_color: "red" });
+    expect(styleArgs("colour the base black and the lettering red")).toEqual({ body_color: "black", text_color: "red" });
+    expect(styleArgs("make it terminal black with terminal red text")).toEqual({ color: "terminal black", text_color: "terminal red" });
+    expect(styleArgs("make the base #3d5eeb")).toEqual({ body_color: "#3d5eeb" });
+    expect(styleArgs("engrave the text instead")).toEqual({ text_style: "engraved" });
+    expect(styleArgs("remove the text")).toEqual({ text: "none" });
+    expect(styleArgs("make the text 8 mm tall")).toEqual({ text_height_mm: 8 });
+    expect(styleArgs("Turn it into a phone stand")).toEqual({});
+    expect(styleArgs("Make an X26 keychain tag")).toEqual({});
+  });
 });

@@ -1,3 +1,4 @@
+import { styleArgs } from "@/lib/style-words";
 import { CommandError, handle, say, session, withBrowserSession } from "../_lib/store";
 
 type Args = Record<string, unknown>;
@@ -19,11 +20,17 @@ function parse(text: string): { type: string; args: Args } | null {
     const material = /petg/.test(t) ? "PETG" : /resin/.test(t) ? "Resin" : /\bpla\b/.test(t) ? "PLA" : undefined;
     return { type: "fabricate", args: { route: "3d_print", quantity, ...(material ? { material } : {}) } };
   }
+  // Lettering and colour on the current design: "make the text red", "put TERMINAL X26 on the badge".
+  const style = styleArgs(text), styled = Object.keys(style).length > 0, current = session.design?.recipe;
+  const names = /stand/.test(t) ? "phone_stand" : /badge|lanyard/.test(t) ? "lanyard_badge" : /keychain|key tag/.test(t) ? "custom_part" : null;
+  if (styled && current && (!names || names === current) && !angle && !(mm && !style.text_height_mm))
+    return { type: "revise_design", args: { brief: text, ...style } };
   if (/stand/.test(t))
-    return { type: "revise_design", args: { brief: text, recipe: "phone_stand", ...(mm ? { device_thickness_mm: Number(mm) } : {}), ...(angle ? { viewing_angle_deg: Number(angle) } : {}) } };
-  if (angle && session.design?.recipe === "phone_stand") return { type: "revise_design", args: { brief: text, viewing_angle_deg: Number(angle) } };
-  if (/keychain|key tag/.test(t)) return { type: "design_custom_part", args: { brief: text, ...keychain } };
-  if (/badge|lanyard/.test(t)) return { type: "design_object", args: { brief: text, recipe: "lanyard_badge" } };
+    return { type: "revise_design", args: { brief: text, recipe: "phone_stand", ...style, ...(mm ? { device_thickness_mm: Number(mm) } : {}), ...(angle ? { viewing_angle_deg: Number(angle) } : {}) } };
+  if (angle && session.design?.recipe === "phone_stand") return { type: "revise_design", args: { brief: text, ...style, viewing_angle_deg: Number(angle) } };
+  if (/keychain|key tag/.test(t)) return { type: "design_custom_part", args: { brief: text, ...keychain, ...style } };
+  if (/badge|lanyard/.test(t)) return { type: "design_object", args: { brief: text, recipe: "lanyard_badge", ...style } };
+  if (styled) return { type: "revise_design", args: { brief: text, ...style } };
   return null;
 }
 
@@ -44,7 +51,7 @@ async function chat(request: Request) {
     command = parse(body.text.trim().slice(0, 500));
     if (!command) {
       say({ role: "user", text: body.text.trim().slice(0, 500), via });
-      say({ role: "fik", text: "I can make an X26 lanyard badge, turn it into a phone stand, or a flat part like a keychain. For anything else, describe it to VoiceOS: hold Option + Control and speak." });
+      say({ role: "fik", text: "I can make an X26 lanyard badge, turn it into a phone stand, or a flat part like a keychain, and put lettering or colour on it (\"put TERMINAL X26 on it\", \"make the text red\"). For anything else, describe it to VoiceOS: hold Option + Control and speak." });
       return Response.json({ ok: true, understood: false });
     }
   } else if (typeof body.type === "string") {

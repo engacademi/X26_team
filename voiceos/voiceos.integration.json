@@ -77,7 +77,7 @@
     {
       "name": "design_object",
       "title": "Design in Fik",
-      "description": "Design a new physical object and build it live in CAD in Fik Studio. Use when the user describes something they want made, such as a lanyard badge for an event or a phone stand. This tool makes two ready designs: lanyard_badge and phone_stand. For any other object, use design_custom_part. Waits for the build and returns its measured result. After a badge is built, propose turning it into a phone stand with an angled back, a phone slot and a charging-cable channel.",
+      "description": "Design a new physical object and build it live in CAD in Fik Studio. Use when the user describes something they want made, such as a lanyard badge for an event or a phone stand. This tool makes two ready designs: lanyard_badge and phone_stand. For any other object, use design_custom_part. Waits for the build and returns its measured result. After a badge is built, propose turning it into a phone stand with an angled back, a phone slot and a charging-cable channel. If the user asks for lettering or a colour up front (\"a badge that says TERMINAL X26\", \"a black phone stand\"), pass text, color, body_color or text_color here too.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -120,6 +120,34 @@
           "cable_channel": {
             "type": "boolean",
             "description": "Charging-cable channel through the base (default true). phone_stand only."
+          },
+          "text": {
+            "type": "string",
+            "description": "Raised lettering on the top face, up to 24 characters, for example 'TERMINAL X26'. Pass 'none' to remove it. TERMINAL text defaults to a black body with red lettering."
+          },
+          "text_height_mm": {
+            "type": "number",
+            "description": "Letter height in mm, 3 to 20. Omit to fit the text to the part."
+          },
+          "text_style": {
+            "type": "string",
+            "enum": [
+              "raised",
+              "engraved"
+            ],
+            "description": "raised (default, 1 mm, can have its own colour) or engraved (cut 0.6 mm into the part, shows the body colour)."
+          },
+          "color": {
+            "type": "string",
+            "description": "Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code."
+          },
+          "body_color": {
+            "type": "string",
+            "description": "Colour for the base part only, keeping the lettering colour."
+          },
+          "text_color": {
+            "type": "string",
+            "description": "Colour for the lettering only."
           }
         },
         "required": [
@@ -209,7 +237,7 @@
     {
       "name": "design_custom_part",
       "title": "Design a custom part",
-      "description": "Design any flat object the user describes and build it live in CAD in Fik Studio: keychains, tags, coasters, brackets, signs, clips, plates, guitar picks. Use this when the request is not the X26 lanyard badge or phone stand. You are the designer: turn the description into one flat outline with optional round through holes, cut from sheet stock. Rules: all values in millimetres; origin at the bottom-left; list the closed outline once, in order around the shape, without repeating the first point and without edges crossing; at most 32 points; approximate curves and rounded corners with short straight segments (3 to 4 per corner); keep every hole at least 1 mm plus its radius away from every edge and from other holes. Typical sizes: keychain 40 to 60 mm long, coaster about 90 mm across, bracket 40 to 80 mm. Use 3 mm thickness unless the user says otherwise. The page first shows a 2D mock design, then builds the model step by step. If the result has ok false, fix the shape exactly as its reason says and call this tool again.",
+      "description": "Design any flat object the user describes and build it live in CAD in Fik Studio: keychains, tags, coasters, brackets, signs, clips, plates, guitar picks. Use this when the request is not the X26 lanyard badge or phone stand. You are the designer: turn the description into one flat outline with optional round through holes, cut from sheet stock. Rules: all values in millimetres; origin at the bottom-left; list the closed outline once, in order around the shape, without repeating the first point and without edges crossing; at most 32 points; approximate curves and rounded corners with short straight segments (3 to 4 per corner); keep every hole at least 1 mm plus its radius away from every edge and from other holes. Typical sizes: keychain 40 to 60 mm long, coaster about 90 mm across, bracket 40 to 80 mm. Use 3 mm thickness unless the user says otherwise. The page first shows a 2D mock design, then builds the model step by step. If the result has ok false, fix the shape exactly as its reason says and call this tool again. If the user asks for lettering or a colour up front (\"a badge that says TERMINAL X26\", \"a black phone stand\"), pass text, color, body_color or text_color here too.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -266,6 +294,34 @@
           "thickness_mm": {
             "type": "number",
             "description": "Sheet thickness in mm, 1 to 20 (default 3)."
+          },
+          "text": {
+            "type": "string",
+            "description": "Raised lettering on the top face, up to 24 characters, for example 'TERMINAL X26'. Pass 'none' to remove it. TERMINAL text defaults to a black body with red lettering."
+          },
+          "text_height_mm": {
+            "type": "number",
+            "description": "Letter height in mm, 3 to 20. Omit to fit the text to the part."
+          },
+          "text_style": {
+            "type": "string",
+            "enum": [
+              "raised",
+              "engraved"
+            ],
+            "description": "raised (default, 1 mm, can have its own colour) or engraved (cut 0.6 mm into the part, shows the body colour)."
+          },
+          "color": {
+            "type": "string",
+            "description": "Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code."
+          },
+          "body_color": {
+            "type": "string",
+            "description": "Colour for the base part only, keeping the lettering colour."
+          },
+          "text_color": {
+            "type": "string",
+            "description": "Colour for the lettering only."
           }
         },
         "required": [
@@ -321,7 +377,7 @@
     {
       "name": "revise_design",
       "title": "Revise the design",
-      "description": "Change the current Fik design and rebuild it live. Use when the user wants to change it, answers an A/B question (for example 60 or 70 degrees, with or without a cable channel), or agrees to turn the badge into a phone stand (recipe phone_stand). Pass only the values that change. Offer the user one A/B choice at a time. For a custom part, pass only what changes: thickness_mm, title, or a full replacement outline_mm and holes following the design_custom_part rules. If the result has ok false, fix the shape as its reason says and call again. Also use it for lettering and colour on any design: \"add TERMINAL X26 to it\" or \"put my name on it\" (text), \"make it black\" or \"change the colour to red\" (color, the whole design), \"make the base black\" (body_color), \"make the text red\" or \"colour the lettering red\" (text_color). Colour is for the preview and picks the filament colour; the STL has none.",
+      "description": "Change the current Fik design and rebuild it live. Use when the user wants to change it, answers an A/B question (for example 60 or 70 degrees, with or without a cable channel), or agrees to turn the badge into a phone stand (recipe phone_stand). Pass only the values that change. Offer the user one A/B choice at a time. For a custom part, pass only what changes: thickness_mm, title, or a full replacement outline_mm and holes following the design_custom_part rules. If the result has ok false, fix the shape as its reason says and call again. Also use it for lettering and colour on any design: \"add TERMINAL X26 to it\" or \"put my name on it\" (text), \"make it black\" or \"change the colour to red\" (color, the whole design), \"make the base black\" (body_color), \"make the text red\" or \"colour the lettering red\" (text_color), \"engrave it instead\" (text_style engraved). Colour is for the preview and picks the filament colour; the STL has none.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -415,6 +471,14 @@
           "text_height_mm": {
             "type": "number",
             "description": "Letter height in mm, 3 to 20. Omit to fit the text to the part."
+          },
+          "text_style": {
+            "type": "string",
+            "enum": [
+              "raised",
+              "engraved"
+            ],
+            "description": "raised (default, 1 mm, can have its own colour) or engraved (cut 0.6 mm into the part, shows the body colour)."
           },
           "color": {
             "type": "string",
