@@ -1,6 +1,6 @@
 # Fik demo interface
 
-The browser and the bridge use one Next.js process on 127.0.0.1:3000. All lengths are millimeters. `design-params.json` specifies defaults and limits. `events.json` includes one sample of each event. Samples are independent payload examples.
+The browser and the VoiceOS bridge use one Next.js process: studio/ on port 3100. All lengths are millimeters. `design-params.json` specifies defaults and limits. `events.json` includes one sample of each event. Samples are independent payload examples.
 
 | Endpoint | Contract |
 | --- | --- |

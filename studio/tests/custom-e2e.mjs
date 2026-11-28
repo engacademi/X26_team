@@ -24,7 +24,7 @@ const browser = await chromium.launch({ channel: "chromium", args: ["--use-angle
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
 page.on("pageerror", e => console.log("pageerror:", e.message));
 await page.goto(base);
-const caption = page.locator("main [role=status]");
+const caption = page.locator("section[aria-label='Live build'] [role=status]");
 for (let i = 0; i < 500 && !(await caption.textContent())?.includes("Ready"); i++) await page.waitForTimeout(300);
 assert((await caption.textContent())?.includes("Ready"), "Studio page and SolidCraft are ready");
 for (let i = 0; i < 50 && !(await command("get_status")).studio_connected; i++) await page.waitForTimeout(200);
@@ -36,8 +36,9 @@ const keychainCall = command("design_custom_part", {
   outline_mm: [[0, 0], [40, 0], [50, 10], [50, 20], [40, 30], [0, 30]],
   holes: [{ x_mm: 42, y_mm: 15, diameter_mm: 5 }], thickness_mm: 3,
 });
-await page.locator("[aria-label='Mock design']").waitFor({ state: "visible", timeout: 10000 });
-assert((await caption.textContent())?.includes("Drafting a mock design"), "page shows the mock design before building");
+for (let i = 0; i < 100 && !(await caption.textContent())?.includes("Drafting a mock design"); i++) await page.waitForTimeout(100);
+assert((await caption.textContent())?.includes("Drafting a mock design") &&
+  await page.locator("[aria-label='Mock design']").last().isVisible(), "chat shows the mock design card before the live build");
 await page.screenshot({ path: "tests/out-custom-mock.png" });
 const keychain = await keychainCall;
 const keychainBuild = await waitForBuild(base, keychain);
@@ -65,7 +66,7 @@ await page.screenshot({ path: "tests/out-custom-bracket.png" });
 const approved = await command("approve_design");
 assert(approved.stl_file === "L-bracket.stl", `approval names the STL (${approved.stl_file})`);
 for (let i = 0; i < 100 && !(await caption.textContent())?.includes("STL exported"); i++) await page.waitForTimeout(300);
-const link = page.locator("aside a[download]");
+const link = page.locator("a[download]").last();
 const [download] = await Promise.all([page.waitForEvent("download"), link.click()]);
 const bytes = await readFile(await download.path());
 const triangles = bytes.readUInt32LE(80);
@@ -89,12 +90,12 @@ assert(status.stage === "approved" && status.design.params.title === "L bracket"
   status.revision === beforeRejection.revision, "a rejected shape preserves the approved design, brief and revision");
 
 await page.reload();
-await page.getByText("Controls without voice", { exact: true }).click();
+await page.locator("summary", { hasText: "Controls without voice" }).click();
 const [manualReport] = await Promise.all([
   page.waitForResponse(response => response.url() === `${base}/api/build-result` &&
     response.request().method() === "POST" &&
     response.request().postDataJSON().revision === status.revision + 1, { timeout: 90000 }),
-  page.getByRole("button", { name: "Custom part: keychain tag" }).click(),
+  page.getByRole("button", { name: "Keychain tag", exact: true }).click(),
 ]);
 assert(manualReport.ok(), "Studio accepted the manual revision's CAD report");
 const fresh = await command("get_status");

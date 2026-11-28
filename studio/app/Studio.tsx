@@ -1,212 +1,326 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { designTitle, normalize, profileFor, type Design } from "@/lib/recipes";
-import type { Profile } from "@/lib/profile";
 import MockDesign from "./MockDesign";
 import { exportStl, playProfile, showAgentCursor, waitForSolid, type BuildResult, type SolidApi } from "@/lib/playback";
+import type { ChatCard, ChatEntry } from "./api/_lib/store";
 import styles from "./studio.module.css";
 
-/** Events Model A's API sends over server-sent events. */
 type FikEvent =
+  | { type: "chat"; entry: ChatEntry }
   | { type: "design.requested" | "design.revised"; revision: number; design: { recipe: string; params?: Record<string, unknown> } }
   | { type: "design.approved"; revision: number }
   | { type: "order.status"; status: string; order_id?: string };
 
-const stages = ["Described", "Designing", "Designed", "Approved", "In production", "Shipped"] as const;
+const stages = ["Vision", "Specs", "Mockups", "Live build", "Production", "Shipping"] as const;
 type Stage = (typeof stages)[number];
-const api = process.env.NEXT_PUBLIC_FIK_API ?? "";
+/** Same origin by default; set NEXT_PUBLIC_FIK_API only when the API runs elsewhere. */
+const apiBase = process.env.NEXT_PUBLIC_FIK_API ?? "";
 const MOCK_MS = 2500;
 
-const sampleKeychain = { recipe: "custom_part", params: {
-  title: "X26 keychain tag", thickness_mm: 3,
-  outline_mm: [[0, 0], [40, 0], [50, 10], [50, 20], [40, 30], [0, 30]],
-  holes: [{ x_mm: 42, y_mm: 15, diameter_mm: 5 }],
-} };
-
-/** Readable key numbers for the side panel. */
-function summary(design: Design): [string, string][] {
+/** Readable key numbers for the spec card. */
+function specRows(design: Design): [string, string][] {
   if (design.recipe === "custom_part") {
     const { outline_mm, holes, thickness_mm } = design.params;
     const w = Math.max(...outline_mm.map(p => p[0])), h = Math.max(...outline_mm.map(p => p[1]));
     return [["Size", `${Math.round(w * 10) / 10} × ${Math.round(h * 10) / 10} mm`], ["Thickness", `${thickness_mm} mm`],
-      ["Holes", holes.length ? holes.map(x => `⌀${x.diameter_mm}`).join(", ") : "none"], ["Outline", `${outline_mm.length} points`]];
+      ["Holes", holes.length ? holes.map(x => `⌀${x.diameter_mm} mm`).join(", ") : "none"]];
   }
   return Object.entries(design.params).map(([k, v]) => {
     const name = k.replace(/_mm$|_deg$/, "").replaceAll("_", " ");
-    return [name[0].toUpperCase() + name.slice(1), `${v}${k.endsWith("_mm") ? " mm" : k.endsWith("_deg") ? "°" : ""}`];
+    const value = typeof v === "boolean" ? (v ? "yes" : "no") : `${v}${k.endsWith("_mm") ? " mm" : k.endsWith("_deg") ? "°" : ""}`;
+    return [name[0].toUpperCase() + name.slice(1), value];
   });
+}
+
+/** The instructions the live build follows, in plain words. */
+function buildSteps(design: Design) {
+  const plan = profileFor(design);
+  return [
+    `Sketch a ${plan.outline.length}-point outline`,
+    `Extrude it ${plan.thickness_mm} mm`,
+    plan.holes.length ? `Cut ${plan.holes.length} through hole${plan.holes.length === 1 ? "" : "s"}` : null,
+    "Check the solid's volume against the design",
+  ].filter(Boolean) as string[];
+}
+
+const quick: { label: string; body: Record<string, unknown> }[] = [
+  { label: "Make the X26 badge", body: { type: "design_object", args: { recipe: "lanyard_badge" } } },
+  { label: "Turn it into a phone stand", body: { type: "revise_design", args: { recipe: "phone_stand" } } },
+  { label: "Angle 60°", body: { type: "revise_design", args: { viewing_angle_deg: 60 } } },
+  { label: "Angle 70°", body: { type: "revise_design", args: { viewing_angle_deg: 70 } } },
+  { label: "Keychain tag", body: { text: "Make an X26 keychain tag" } },
+  { label: "Approve", body: { type: "approve_design", args: {} } },
+  { label: "3D print 1", body: { type: "fabricate", args: { route: "3d_print", quantity: 1, material: "PETG" } } },
+  { label: "Manufacturing quote", body: { type: "fabricate", args: { route: "manufacture" } } },
+];
+
+/** Where a reloaded page picks up on the progress rail. */
+function stageFor(s: { stage?: string; order?: { status?: string } | null }): Stage | null {
+  if (s.stage === "designing" || s.stage === "designed") return "Live build";
+  if (s.stage === "approved" || s.stage === "rfq_drafted") return "Production";
+  if (s.stage === "ordered") return /ship|deliver/i.test(s.order?.status ?? "") ? "Shipping" : "Production";
+  return null;
 }
 
 export default function Studio() {
   const frame = useRef<HTMLIFrameElement>(null);
-  const solid = useRef<SolidApi | null>(null);
+  const engine = useRef<Promise<SolidApi> | null>(null);
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const designRef = useRef<{ design: Design; revision: number } | null>(null);
+  const chatEnd = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const [caption, setCaption] = useState("Starting the CAD engine…");
   const [stage, setStage] = useState<Stage | null>(null);
-  const [design, setDesign] = useState<Design | null>(null);
-  const [revision, setRevision] = useState(0);
-  const revisionRef = useRef(0);
-  useEffect(() => { revisionRef.current = revision; }, [revision]);
+  const [building, setBuilding] = useState(false);
   const [result, setResult] = useState<BuildResult | null>(null);
   const [error, setError] = useState("");
-  const [log, setLog] = useState<{ text: string; commands?: string[] }[]>([]);
-  const [mock, setMock] = useState<{ plan: Profile; leaving: boolean } | null>(null);
-  const [stl, setStl] = useState<{ url: string; name: string; size: number } | null>(null);
+  const [chat, setChat] = useState<ChatEntry[]>([]);
+  const [text, setText] = useState("");
+  const [editCad, setEditCad] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const [sending, setSending] = useState(false);
 
-  const narrate = useCallback((text: string, commands?: string[]) => {
-    setCaption(text);
-    setLog(l => (l[l.length - 1]?.text === text && !commands ? l : [...l.slice(-9), { text, commands }]));
-  }, []);
+  // Upsert by id: the server re-sends an entry when its card changes (an order moving along its timeline).
+  const addChat = useCallback((entries: ChatEntry[]) => setChat(old => {
+    if (!entries.length) return old;
+    const byId = new Map(old.map(e => [e.id, e]));
+    for (const e of entries) byId.set(e.id, e);
+    return [...byId.values()].sort((a, b) => a.id - b.id);
+  }), []);
+
+  useEffect(() => { chatEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [chat.length]);
 
   useEffect(() => {
     if (!frame.current) return;
-    waitForSolid(frame.current)
-      .then(async engine => {
-        await engine.request("ui.home", { open: false }).catch(() => {});
-        await showAgentCursor(engine);
-        solid.current = engine; setReady(true); narrate("Ready. Describe what you want to make."); })
-      .catch(e => setError((e as Error).message));
-  }, [narrate]);
+    engine.current = waitForSolid(frame.current).then(async api => {
+      await api.request("ui.home", { open: false }).catch(() => {});
+      await showAgentCursor(api);
+      setReady(true); setCaption("Ready. Describe what you want to make.");
+      return api;
+    });
+    engine.current.catch(e => setError((e as Error).message));
+  }, []);
 
   const build = useCallback((raw: { recipe: string; params?: Record<string, unknown> }, rev: number) => {
     queue.current = queue.current.then(async () => {
-      const engine = solid.current;
-      if (!engine) { setError("The CAD engine is not ready yet."); return; }
       setError("");
       try {
+        const api = await engine.current!;
         const next = normalize(raw);
         const plan = profileFor(next);
-        setDesign(next); setRevision(rev); setStage("Designing"); setResult(null); setStl(null);
-        // Show the 2D mock design first, then fade it and build the real model underneath.
-        narrate("Drafting a mock design", [`${plan.outline.length}-point outline`, `${plan.holes.length} hole${plan.holes.length === 1 ? "" : "s"}`]);
-        setMock({ plan, leaving: false });
+        designRef.current = { design: next, revision: rev };
+        setResult(null); setBuilding(true);
+        setStage("Specs"); setCaption("Breaking the idea into a spec");
+        await new Promise(r => setTimeout(r, 900));
+        setStage("Mockups"); setCaption("Drafting a mock design");
         await new Promise(r => setTimeout(r, MOCK_MS));
-        setMock({ plan, leaving: true });
-        await new Promise(r => setTimeout(r, 500));
-        setMock(null);
-        const built = await playProfile(engine, plan, narrate, {
+        setStage("Live build");
+        const built = await playProfile(api, plan, setCaption, {
           holeCaption: next.recipe === "lanyard_badge" ? "Cutting the lanyard hole"
             : next.recipe === "phone_stand" ? "Cutting the lanyard and cable channels" : undefined,
         });
-        setResult(built); setStage("Designed");
-        narrate(next.recipe === "lanyard_badge" ? "Your X26 lanyard badge is ready."
-          : next.recipe === "phone_stand" ? "Your badge is now a phone stand." : `${designTitle(next)} is ready.`);
-        if (api) {
-          const report = await fetch(`${api}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
-            body: JSON.stringify({ revision: rev, design: next, ...built }) });
-          if (!report.ok) setError((await report.json()).error ?? "Studio could not save the build.");
-        }
+        setResult(built); setCaption(`${designTitle(next)} is built and checked.`);
+        const report = await fetch(`${apiBase}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ revision: rev, design: next, ...built }) });
+        if (!report.ok) setError((await report.json()).error ?? "Studio could not save the build.");
       } catch (e) {
-        setMock(null); setError((e as Error).message); setStage("Described");
-        if (api) await fetch(`${api}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
+        setError((e as Error).message); setCaption("The build stopped.");
+        await fetch(`${apiBase}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ revision: rev, error: (e as Error).message }) }).catch(() => {});
-      }
+      } finally { setBuilding(false); }
     });
-  }, [narrate]);
+  }, []);
 
   const approve = useCallback(() => {
     queue.current = queue.current.then(async () => {
-      if (!solid.current || !design) return;
-      setStage("Approved"); narrate("Approved. Exporting the STL for printing.");
-      const name = design.recipe === "lanyard_badge" ? "X26-lanyard-badge" : design.recipe === "phone_stand" ? "X26-lanyard-stand"
-        : designTitle(design).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "custom-part";
+      const current = designRef.current;
+      if (!current || !frame.current) return;
+      setStage("Production"); setCaption("Approved. Exporting the STL.");
+      const d = current.design;
+      const name = d.recipe === "lanyard_badge" ? "X26-lanyard-badge" : d.recipe === "phone_stand" ? "X26-lanyard-stand"
+        : designTitle(d).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "custom-part";
       try {
-        if (!frame.current) throw Error("The CAD editor is not loaded.");
-        const blob = await exportStl(frame.current, solid.current, name);
-        setStl(old => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), name: `${name}.stl`, size: blob.size }; });
-        // Keep a checked server copy so the VoiceOS bridge can attach the STL to the RFQ email.
-        await fetch(`${api}/api/artifacts?revision=${revisionRef.current}`, { method: "POST", body: blob }).catch(() => {});
-        narrate("STL exported and ready to print.");
+        const blob = await exportStl(frame.current, await engine.current!, name);
+        // Keep a checked server copy: the chat links to it and the VoiceOS bridge attaches it to the RFQ email.
+        const upload = await fetch(`${apiBase}/api/artifacts?revision=${current.revision}`, { method: "POST", body: blob });
+        if (!upload.ok) throw Error((await upload.json()).error ?? "Upload failed.");
+        setCaption("STL exported and ready to print.");
       } catch (e) { setError(`STL export failed: ${(e as Error).message}`); }
     });
-  }, [design, narrate]);
-
-  // Handlers change with each design; keep the latest in a ref so the event stream stays open.
-  const handlers = useRef({ build, approve, narrate });
-  useEffect(() => { handlers.current = { build, approve, narrate }; }, [build, approve, narrate]);
+  }, []);
 
   useEffect(() => {
-    if (!api || !ready) return;
-    const source = new EventSource(`${api}/api/events`);
+    fetch(`${apiBase}/api/session`, { cache: "no-store" }).then(r => r.json())
+      .then(s => { addChat(s.chat ?? []); setStage(old => old ?? stageFor(s)); }).catch(() => {});
+    const source = new EventSource(`${apiBase}/api/events`);
     source.onmessage = message => {
       const event = JSON.parse(message.data) as FikEvent;
-      if (event.type === "design.requested" || event.type === "design.revised") {
-        setStage("Described"); handlers.current.build(event.design, event.revision);
-      } else if (event.type === "design.approved") handlers.current.approve();
-      else if (event.type === "order.status") {
-        if (event.order_id) {
-          setStage(/ship|deliver/i.test(event.status) ? "Shipped" : "In production");
-          handlers.current.narrate(`Simulated print service · ${event.status}`);
-        } else {
-          handlers.current.narrate(event.status);
-        }
+      if (event.type === "chat") {
+        addChat([event.entry]);
+        if (event.entry.role === "user") setStage(s => s ?? "Vision");
+      } else if (event.type === "design.requested" || event.type === "design.revised") build(event.design, event.revision);
+      else if (event.type === "design.approved") approve();
+      else if (event.type === "order.status" && event.order_id) {
+        setStage(/ship|deliver/i.test(event.status) ? "Shipping" : "Production");
+        setCaption(`Simulated print service · ${event.status}`);
       }
     };
     return () => source.close();
-  }, [ready]);
+  }, [addChat, build, approve]);
 
-  const stand = design?.recipe === "phone_stand" ? design.params : null;
-  const local = async (d: { recipe: string; params?: Record<string, unknown> }) => {
-    if (!api) return build(d, revision + 1);
+  const send = useCallback(async (body: Record<string, unknown>) => {
+    setSending(true); setError("");
     try {
-      const response = await fetch(`${api}/api/session`, { cache: "no-store" });
-      if (!response.ok) throw Error("Could not read the current Studio revision.");
-      const current = await response.json();
-      build(d, Math.max(revision, current.revision) + 1);
-    } catch (e) { setError((e as Error).message); }
-  };
+      const response = await fetch(`${apiBase}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      if (!response.ok) setError((await response.json()).error ?? "Fik could not do that.");
+    } catch { setError("Fik Studio is not reachable."); }
+    finally { setSending(false); }
+  }, []);
 
+  const stageIndex = stage ? stages.indexOf(stage) : -1;
+  const hasDesign = chat.some(e => e.card?.kind === "design");
   return (
     <div className={styles.shell}>
       <nav className={styles.rail} aria-label="Progress">
-        <strong className={styles.brand}>Fik</strong>
-        <ol>
-          {stages.map(s => (
-            <li key={s} data-state={stage === s ? "current" : stage && stages.indexOf(s) < stages.indexOf(stage) ? "done" : "todo"}>{s}</li>
+        <div className={styles.brand}><span className={styles.mark} aria-hidden="true" />Fik</div>
+        <ol className={styles.stages}>
+          {stages.map((s, i) => (
+            <li key={s} data-state={i === stageIndex ? "current" : i < stageIndex ? "done" : "todo"}>{s}</li>
           ))}
         </ol>
+        <div className={styles.settingsWrap}>
+          <button className={styles.ghost} aria-expanded={settings} onClick={() => setSettings(o => !o)}>Settings</button>
+          {settings && (
+            <div className={styles.menu} role="dialog" aria-label="Settings">
+              <label className={styles.toggle}>
+                <input type="checkbox" checked={editCad} onChange={e => setEditCad(e.target.checked)} />
+                <span>Let me edit in CAD</span>
+              </label>
+              <p className={styles.hint}>Off by default. Fik drives the CAD editor; turn this on to use it yourself.</p>
+            </div>
+          )}
+        </div>
       </nav>
 
-      <main className={styles.stage}>
-        <iframe ref={frame} className={styles.cad} title="SolidCraft CAD editor" src="/solidcraft/index.html?webgl" />
-        <p className={styles.caption} role="status" aria-live="polite">{caption}</p>
-        {error && <p className={styles.error} role="alert">{error}</p>}
-        {mock && <MockDesign plan={mock.plan} leaving={mock.leaving} />}
-        <p className={styles.credit}>Built on open-source SolidCraft</p>
-      </main>
+      <section className={styles.chatPane} aria-label="Vision to Reality">
+        <header className={styles.chatHead}>
+          <h1>Vision to Reality</h1>
+          <p>Describe an object. Fik writes the spec, drafts a mock design, builds it live in CAD, then gets it made.</p>
+        </header>
 
-      <aside className={styles.side}>
-        <h2>{design ? designTitle(design) : "No design yet"}</h2>
-        {design && <p className={styles.meta}>Revision {revision}</p>}
-        {design && (
-          <dl className={styles.params}>
-            {summary(design).map(([k, v]) => (
-              <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
-            ))}
-          </dl>
-        )}
-        {result && <p className={styles.meta}>Checked: {Math.round(result.volume_mm3).toLocaleString()} mm³ of solid, matches the design.</p>}
+        <div className={styles.thread} aria-live="polite">
+          {chat.length === 0 && (
+            <div className={styles.modes}>
+              <div className={`${styles.card} ${styles.mode}`}>
+                <strong>Speak it</strong>
+                <p>Hold <kbd>option</kbd> <kbd>control</kbd> and tell VoiceOS: &ldquo;We&rsquo;re hosting the X26 hackathon, make us a lanyard badge.&rdquo;</p>
+              </div>
+              <div className={`${styles.card} ${styles.mode}`}>
+                <strong>Or type it</strong>
+                <p>Type a request in the box below, or open <em>Controls without voice</em> for one-tap steps.</p>
+              </div>
+            </div>
+          )}
+          {chat.map(entry => (
+            <div key={entry.id} className={styles.msg} data-role={entry.role}>
+              {entry.role === "user" && (
+                <span className={entry.via === "voiceos" ? styles.viaVoice : styles.via}>
+                  {entry.via === "voiceos" ? "via VoiceOS" : entry.via === "typed" ? "typed" : "quick action"}
+                </span>
+              )}
+              <p className={styles.bubble}>{entry.text}</p>
+              {entry.card && <Card card={entry.card} onSend={send} busy={sending} />}
+            </div>
+          ))}
+          <div ref={chatEnd} />
+        </div>
 
-        {stl && <a className={styles.download} href={stl.url} download={stl.name}>Download {stl.name} ({Math.round(stl.size / 1024)} KB)</a>}
-
-        <h3>Build log</h3>
-        <ol className={styles.log}>{log.map((l, i) => (
-          <li key={i}>{l.text}{l.commands?.length ? <code>{l.commands.join(" → ")}</code> : null}</li>
-        ))}</ol>
-
-        <details className={styles.fallback}>
-          <summary>Controls without voice</summary>
-          <div className={styles.buttons}>
-            <button disabled={!ready} onClick={() => local({ recipe: "lanyard_badge" })}>Make the X26 badge</button>
-            <button disabled={!ready} onClick={() => local({ recipe: "phone_stand", params: stand ?? {} })}>Turn it into a phone stand</button>
-            <button disabled={!ready || !stand} onClick={() => local({ recipe: "phone_stand", params: { ...stand, viewing_angle_deg: 60 } })}>Angle 60°</button>
-            <button disabled={!ready || !stand} onClick={() => local({ recipe: "phone_stand", params: { ...stand, viewing_angle_deg: 70 } })}>Angle 70°</button>
-            <button disabled={!ready} onClick={() => local(sampleKeychain)}>Custom part: keychain tag</button>
-            <button disabled={!ready || !result} onClick={approve}>Approve and export STL</button>
+        <form className={styles.composer} onSubmit={e => { e.preventDefault(); if (text.trim()) { send({ text }); setText(""); } }}>
+          <details className={styles.fallback}>
+            <summary>Controls without voice</summary>
+            <div className={styles.chips}>
+              {quick.map(q => <button type="button" key={q.label} className={styles.chip} disabled={sending || !ready} onClick={() => send(q.body)}>{q.label}</button>)}
+            </div>
+          </details>
+          <div className={styles.inputRow}>
+            <input aria-label="Describe what you want to make" placeholder="Describe what you want to make…" value={text}
+              onChange={e => setText(e.target.value)} maxLength={500} />
+            <button className={styles.primary} disabled={!text.trim() || sending}>Send</button>
           </div>
-        </details>
-      </aside>
+        </form>
+      </section>
+
+      <section className={styles.buildPane} aria-label="Live build">
+        <header className={styles.buildHead}>
+          <h2>Live build</h2>
+          <span className={styles.status} data-live={building || undefined}>{building ? "Building" : ready ? (result ? "Checked" : "Idle") : "Starting"}</span>
+        </header>
+        <div className={styles.cadWrap}>
+          <iframe ref={frame} className={styles.cad} title="SolidCraft CAD editor" src="/solidcraft/index.html?webgl" tabIndex={editCad ? 0 : -1} />
+          {!editCad && <div className={styles.shield} aria-hidden="true" />}
+          {!hasDesign && <div className={styles.placeholder}><p>Your design is built here, step by step, once you describe it.</p></div>}
+        </div>
+        <p className={styles.caption} role="status">{caption}</p>
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        <p className={styles.credit}>Built on open-source SolidCraft</p>
+      </section>
+    </div>
+  );
+}
+
+function Card({ card, onSend, busy }: { card: ChatCard; onSend: (body: Record<string, unknown>) => void; busy: boolean }) {
+  if (card.kind === "design") {
+    const d = card.design;
+    return (
+      <div className={`${styles.card} ${styles.spec}`}>
+        <div className={styles.cardHead}><strong>{designTitle(d)}</strong><span className={styles.badge}>Rev {card.revision}</span></div>
+        <dl className={styles.rows}>{specRows(d).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+        <ol className={styles.steps}>{buildSteps(d).map(s => <li key={s}>{s}</li>)}</ol>
+        <MockDesign plan={profileFor(d)} leaving={false} inline />
+      </div>
+    );
+  }
+  if (card.kind === "checked")
+    return (
+      <div className={`${styles.card} ${styles.row}`}>
+        <span>Checked: {(card.volume_mm3 / 1000).toFixed(1)} cm³ of solid, matching the design.</span>
+        <button className={styles.primary} disabled={busy} onClick={() => onSend({ type: "approve_design", args: {} })}>Approve</button>
+      </div>
+    );
+  if (card.kind === "stl")
+    return (
+      <div className={styles.card}>
+        <a className={styles.download} href={`${apiBase}${card.url}`} download={card.filename}>Download {card.filename} · {Math.round(card.bytes / 1024)} KB</a>
+        <div className={styles.actions}>
+          <button className={styles.primary} disabled={busy} onClick={() => onSend({ type: "fabricate", args: { route: "3d_print", quantity: 1, material: "PETG" } })}>3D print it</button>
+          <button className={styles.ghost} disabled={busy} onClick={() => onSend({ type: "fabricate", args: { route: "manufacture" } })}>Get a manufacturing quote</button>
+        </div>
+      </div>
+    );
+  if (card.kind === "order") {
+    const o = card.order;
+    const steps = ["Accepted by the print service", "Printing", "Shipped", "Delivered"];
+    const reached = new Set(o.history.map(h => h.status));
+    return (
+      <div className={styles.card}>
+        <div className={styles.cardHead}><strong>Order {o.id}</strong><span className={styles.badge}>Simulated</span></div>
+        <p className={styles.meta}>{o.quantity} × {o.material} · ${o.price_usd.toFixed(2)} · ships to {o.ship_to}</p>
+        <p className={styles.orderStatus} aria-live="polite">{o.history.at(-1)?.status ?? "Placing the order"}</p>
+        <ol className={styles.timeline}>{steps.map(s => <li key={s} data-done={reached.has(s) || undefined}>{s.replace(" by the print service", "")}</li>)}</ol>
+      </div>
+    );
+  }
+  const r = card.rfq;
+  return (
+    <div className={styles.card}>
+      <div className={styles.cardHead}><strong>Request for quote</strong><span className={styles.badge}>Draft</span></div>
+      <dl className={styles.rows}>
+        <div><dt>To</dt><dd>{r.to || "Add a recipient"}</dd></div>
+        <div><dt>Subject</dt><dd>{r.subject}</dd></div>
+        <div><dt>Attachment</dt><dd>{r.stl ? r.stl.filename : r.attachment}</dd></div>
+      </dl>
+      <p className={styles.hint}>VoiceOS asks before it sends this from your email.</p>
     </div>
   );
 }

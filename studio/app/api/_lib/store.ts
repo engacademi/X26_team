@@ -1,7 +1,17 @@
 // In-memory Fik session for the local demo. Lives on globalThis so it survives hot reloads.
 import { badgeDefaults, designTitle, normalize, type Design } from "@/lib/recipes";
 
+/** One line in the Vision to Reality chat. Cards carry the structured part of a reply. */
+export type ChatCard =
+  | { kind: "design"; revision: number; design: Design }
+  | { kind: "checked"; revision: number; volume_mm3: number }
+  | { kind: "stl"; revision: number; url: string; filename: string; bytes: number }
+  | { kind: "order"; order: Order }
+  | { kind: "rfq"; rfq: Rfq };
+export type ChatEntry = { id: number; role: "user" | "fik"; text: string; via?: "voiceos" | "typed" | "button"; card?: ChatCard; at: string };
+
 export type FikEvent =
+  | { type: "chat"; entry: ChatEntry }
   | { type: "design.requested" | "design.revised"; revision: number; design: Design }
   | { type: "design.approved"; revision: number }
   | { type: "order.status"; status: string; order_id?: string };
@@ -44,6 +54,10 @@ type Session = {
   order: Order | null;
   rfq: Rfq | null;
   artifact: Artifact | null;
+  chat: ChatEntry[];
+  /** Chat ids and STL waiters live on the session: each route bundle loads its own copy of this module. */
+  chatSeq: number;
+  artifactWaiters: (() => void)[];
   subscribers: Set<(event: FikEvent) => void>;
   /** Last time a Studio page was connected, and the last design revision a page received. */
   lastSeen: number;
@@ -54,9 +68,35 @@ type Session = {
 
 const g = globalThis as typeof globalThis & { __fikSession?: Session };
 export const session: Session = (g.__fikSession ??= {
-  revision: 0, stage: "idle", design: null, brief: "", build: null, approved: null, order: null, rfq: null, artifact: null,
+  revision: 0, stage: "idle", design: null, brief: "", build: null, approved: null, order: null, rfq: null, artifact: null, chat: [], chatSeq: 0, artifactWaiters: [],
   subscribers: new Set(), lastSeen: 0, deliveredRevision: 0, waiters: new Map(), timers: [],
 });
+
+session.chat ??= [];
+session.chatSeq ??= session.chat.at(-1)?.id ?? 0;
+session.artifactWaiters ??= [];
+export function say(entry: Omit<ChatEntry, "id" | "at">) {
+  const full = { ...entry, id: ++session.chatSeq, at: new Date().toISOString() };
+  session.chat = [...session.chat.slice(-79), full];
+  emit({ type: "chat", entry: full });
+  return full;
+}
+
+/** Order updates rewrite the order's card in place, so the chat keeps one live timeline per order. */
+function updateOrderCard(order: Order) {
+  const card: ChatCard = { kind: "order", order: { ...order, history: [...order.history] } };
+  for (let i = session.chat.length - 1; i >= 0; i--) {
+    const entry = session.chat[i];
+    if (entry.card?.kind === "order" && entry.card.order.id === order.id) {
+      const updated = { ...entry, card };
+      session.chat = session.chat.map(e => (e.id === entry.id ? updated : e));
+      emit({ type: "chat", entry: updated });
+      if (/delivered/i.test(order.status)) say({ role: "fik", text: `Delivered to ${order.ship_to}.` });
+      return;
+    }
+  }
+  say({ role: "fik", text: `${order.status}.`, card });
+}
 
 export function emit(event: FikEvent) {
   for (const send of session.subscribers) send(event);
@@ -75,7 +115,7 @@ const artifactRef = (a: Artifact | null): ArtifactRef | null =>
 export function snapshot() {
   const { revision, stage, design, brief, build, approved, order, rfq } = session;
   return { revision, stage, design, brief, build, approved, order, rfq, artifact: artifactRef(session.artifact ?? null),
-    studio_connected: studioOpen() };
+    chat: session.chat, studio_connected: studioOpen() };
 }
 
 /** The page uploads the STL it exported for the approved revision. */
@@ -90,14 +130,15 @@ export async function recordArtifact(revision: number, data: Uint8Array) {
   const key = randomUUID();
   session.artifact = { key, data, url: `/api/artifacts/${key}`, filename: approved.stl_file, revision,
     sha256: createHash("sha256").update(data).digest("hex"), bytes: data.byteLength };
-  for (const wait of artifactWaiters.splice(0)) wait();
+  for (const wait of session.artifactWaiters.splice(0)) wait();
+  say({ role: "fik", text: "Here's your STL, checked and ready to print.",
+    card: { kind: "stl", revision, url: session.artifact.url, filename: session.artifact.filename, bytes: session.artifact.bytes } });
   return artifactRef(session.artifact)!;
 }
 export const artifactBytes = (key: string) => (session.artifact?.key === key ? session.artifact : null);
-const artifactWaiters: (() => void)[] = [];
 function waitForArtifact(ms: number) {
   if (session.artifact?.revision === session.revision) return Promise.resolve();
-  return new Promise<void>(resolve => { const t = setTimeout(resolve, ms); artifactWaiters.push(() => { clearTimeout(t); resolve(); }); });
+  return new Promise<void>(resolve => { const t = setTimeout(resolve, ms); session.artifactWaiters.push(() => { clearTimeout(t); resolve(); }); });
 }
 
 export const stlName = (design: Design) =>
@@ -132,6 +173,10 @@ export function recordBuild(build: Build) {
   if (build.revision === session.revision) {
     session.build = build;
     session.stage = build.error ? "idle" : "designed";
+    // Posted here, not in the command reply, so a design that waited for Studio still gets its card.
+    if (!build.error && session.design)
+      say({ role: "fik", text: builtText(session.design),
+        card: { kind: "checked", revision: build.revision, volume_mm3: Math.round(build.volume_mm3 ?? 0) } });
   }
   session.waiters.get(build.revision)?.(build);
   session.waiters.delete(build.revision);
@@ -177,6 +222,8 @@ async function startDesign(type: "design.requested" | "design.revised", design: 
   session.artifact = null;
   const revision = session.revision;
   const studio = studioOpen();
+  say({ role: "fik", text: type === "design.requested" ? "Here's the spec and a mock design. Building it live now."
+    : "Updated the spec and the mock design. Rebuilding it live.", card: { kind: "design", revision, design } });
   emit({ type, revision, design });
   if (!studio)
     return { revision, design, status: "waiting_for_studio",
@@ -303,6 +350,7 @@ export async function runCommand(type: string, args: Args) {
         session.order.status = status;
         session.order.history.push({ status, at: new Date().toISOString() });
         emit({ type: "order.status", status: `${status} · order ${id}`, order_id: id });
+        updateOrderCard(session.order);
       }, i * step));
       return { route: "3d_print", order: { id, material, quantity, ship_to, price_usd: price, lead_time_days: 3 },
         simulated: true, note: "Simulated print service for the demo; no money is charged." };
@@ -312,4 +360,65 @@ export async function runCommand(type: string, args: Args) {
     default:
       throw new CommandError(`Unknown command "${type}".`);
   }
+}
+
+const describeArgs = (args: Args) => Object.entries(args)
+  .filter(([k, v]) => !["brief", "recipe", "outline_mm", "holes", "title"].includes(k) && v !== undefined && v !== null && v !== "")
+  .map(([k, v]) => `${k.replace(/_(mm|deg)$/, "").replaceAll("_", " ")} ${v}${k.endsWith("_mm") ? " mm" : k.endsWith("_deg") ? "°" : ""}`)
+  .join(", ");
+
+/** What the user asked for, in words, for the chat. VoiceOS passes the brief it heard. */
+function userLine(type: string, args: Args): string | null {
+  const brief = typeof args.brief === "string" && args.brief.trim() ? args.brief.trim() : "";
+  switch (type) {
+    case "design_object": return brief || (args.recipe === "phone_stand" ? "Make a phone stand." : "Make an X26 lanyard badge.");
+    case "design_custom_part": return brief || `Design a ${String(args.title ?? "flat part").toLowerCase()}.`;
+    case "revise_design": {
+      if (brief) return brief;
+      if (args.recipe === "phone_stand" && session.design?.recipe === "lanyard_badge") return "Turn it into a phone stand.";
+      const changes = describeArgs(args);
+      return changes ? `Change it: ${changes}.` : "Change the design.";
+    }
+    case "approve_design": return "Looks good, approve it.";
+    case "fabricate": return args.route === "manufacture" ? "Get a quote to have it manufactured."
+      : `3D print ${Number(args.quantity) || 1}${args.material ? ` in ${args.material}` : ""}.`;
+    default: return null;
+  }
+}
+
+function fikLine(type: string, result: Record<string, unknown>): { text: string; card?: ChatCard } | null {
+  if (result.ok === false) return { text: `That shape can't be built yet: ${result.reason}` };
+  if (type === "approve_design")
+    return { text: `Approved revision ${result.revision}. Exporting the STL. Should we 3D print it or get a manufacturing quote?` };
+  if (type === "fabricate") {
+    if (result.route === "manufacture") return { text: "I drafted a request for quote with the STL.", card: { kind: "rfq", rfq: session.rfq! } };
+    const o = session.order!;
+    return { text: `Order ${o.id} placed with the simulated print service: $${o.price_usd.toFixed(2)}, about ${o.lead_time_days} business days. No money changes hands.`,
+      card: { kind: "order", order: { ...o, history: [...o.history] } } };
+  }
+  if (result.status === "built") return null;
+  if (result.status === "still_building") return { text: "Still building. Watch the live build." };
+  if (result.status === "waiting_for_studio") return { text: String(result.message) };
+  return null;
+}
+
+/** Runs a command and records both sides of it in the chat. */
+export async function handle(type: string, args: Args, via: "voiceos" | "typed" | "button") {
+  const line = userLine(type, args);
+  if (line) say({ role: "user", text: line, via });
+  try {
+    const result = (await runCommand(type, args)) as Record<string, unknown>;
+    const reply = line ? fikLine(type, result) : null;
+    if (reply) say({ role: "fik", ...reply });
+    return result;
+  } catch (error) {
+    if (line) say({ role: "fik", text: (error as Error).message });
+    throw error;
+  }
+}
+
+function builtText(d: Design) {
+  return d.recipe === "lanyard_badge" ? "Your X26 lanyard badge is built and checked. Want me to turn it into a phone stand with a charging-cable channel?"
+    : d.recipe === "phone_stand" ? "Your badge is now a phone stand. 60° or 70° viewing angle?"
+    : "Built and checked. Thicker or thinner, or a different hole size?";
 }

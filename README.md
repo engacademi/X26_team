@@ -11,7 +11,7 @@ npm run demo:setup   # installs studio/ and voiceos/, downloads the pinned Solid
 npm run dev          # Studio on http://localhost:3100
 ```
 
-`npm run voiceos:key` prints the demo key. Set `NEXT_PUBLIC_FIK_API=http://localhost:3100` in `studio/.env.local` if you open Studio on another port.
+`npm run voiceos:key` prints the demo key. Keep http://localhost:3100 open on screen: VoiceOS requests show up in its chat, and the live build runs beside it.
 
 ## Connect VoiceOS
 

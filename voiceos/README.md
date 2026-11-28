@@ -17,7 +17,7 @@ A VoiceOS Agent Mode integration (`local-mcp`, run with Bun). Each tool forwards
 
    ```sh
    cd studio
-   cp .env.example .env.local   # set FIK_DEV_TOKEN to any secret, NEXT_PUBLIC_FIK_API to http://localhost:3100
+   cp .env.example .env.local   # set FIK_DEV_TOKEN to any secret
    npm run setup:solidcraft
    npm run dev -- -p 3100
    ```
