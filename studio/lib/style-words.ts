@@ -29,11 +29,20 @@ export function styleArgs(input: string): Record<string, unknown> {
   if (height) args.text_height_mm = Number(height);
   // Colours clause by clause, ignoring the lettering itself ("put RED TEAM on it" is text, not a colour).
   const rest = typeof args.text === "string" ? lower.replace(args.text.toLowerCase(), " ") : lower;
+  if (/\b(x26|terminal|hackathon)\s+(colou?rs?|colou?r scheme|style|theme|look)\b/.test(rest)) {
+    args.color = "x26 colours";
+    return args;
+  }
+  const whole: string[] = [];
   for (const clause of rest.split(/\band\b|,|;|\bwith\b|\bbut\b/)) {
     const color = clause.match(COLOR)?.[0];
     if (!color) continue;
     const key = TEXT_WORDS.test(clause) ? "text_color" : BODY_WORDS.test(clause) ? "body_color" : "color";
-    args[key] ??= color.replace(/\s+/g, " ");
+    if (key === "color") whole.push(color.replace(/\s+/g, " "));
+    else args[key] ??= color.replace(/\s+/g, " ");
   }
+  // "Make it red and black": two colours with no parts named become a body and lettering pair.
+  if (whole.length >= 2 && !args.body_color && !args.text_color) args.color = `${whole[0]} and ${whole[1]}`;
+  else if (whole.length) args.color = whole[0];
   return args;
 }

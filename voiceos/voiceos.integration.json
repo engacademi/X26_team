@@ -139,7 +139,7 @@
           },
           "color": {
             "type": "string",
-            "description": "Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code."
+            "description": "Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code. Two-part schemes also go here: 'x26 colours' or 'terminal colours' (the X26/Terminal brand: terminal black body, terminal red lettering), or two colours like 'red and black' (the darker one colours the body, the other the lettering). Use body_color and text_color instead when the user names which part gets which colour."
           },
           "body_color": {
             "type": "string",
@@ -313,7 +313,7 @@
           },
           "color": {
             "type": "string",
-            "description": "Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code."
+            "description": "Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code. Two-part schemes also go here: 'x26 colours' or 'terminal colours' (the X26/Terminal brand: terminal black body, terminal red lettering), or two colours like 'red and black' (the darker one colours the body, the other the lettering). Use body_color and text_color instead when the user names which part gets which colour."
           },
           "body_color": {
             "type": "string",
@@ -482,7 +482,7 @@
           },
           "color": {
             "type": "string",
-            "description": "Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code."
+            "description": "Colour for the whole design, lettering included: a name like black, white, red, blue, terminal black, or a hex code. Two-part schemes also go here: 'x26 colours' or 'terminal colours' (the X26/Terminal brand: terminal black body, terminal red lettering), or two colours like 'red and black' (the darker one colours the body, the other the lettering). Use body_color and text_color instead when the user names which part gets which colour."
           },
           "body_color": {
             "type": "string",
