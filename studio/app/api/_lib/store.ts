@@ -28,7 +28,11 @@ export type Order = {
   history: { status: string; at: string }[];
 };
 
-export type Rfq = { to: string; subject: string; body: string; attachment: string };
+export type Rfq = { to: string; subject: string; body: string; attachment: string; stl?: ArtifactRef };
+
+/** An exported STL kept in memory so the VoiceOS bridge can attach it to the RFQ email. */
+export type ArtifactRef = { url: string; filename: string; sha256: string; bytes: number; revision: number };
+type Artifact = ArtifactRef & { key: string; data: Uint8Array };
 
 type Session = {
   revision: number;
@@ -39,6 +43,7 @@ type Session = {
   approved: { revision: number; stl_file: string } | null;
   order: Order | null;
   rfq: Rfq | null;
+  artifact: Artifact | null;
   subscribers: Set<(event: FikEvent) => void>;
   /** Last time a Studio page was connected, and the last design revision a page received. */
   lastSeen: number;
@@ -49,7 +54,7 @@ type Session = {
 
 const g = globalThis as typeof globalThis & { __fikSession?: Session };
 export const session: Session = (g.__fikSession ??= {
-  revision: 0, stage: "idle", design: null, brief: "", build: null, approved: null, order: null, rfq: null,
+  revision: 0, stage: "idle", design: null, brief: "", build: null, approved: null, order: null, rfq: null, artifact: null,
   subscribers: new Set(), lastSeen: 0, deliveredRevision: 0, waiters: new Map(), timers: [],
 });
 
@@ -64,9 +69,35 @@ export function emit(event: FikEvent) {
 /** The page reconnects its event stream on every design change, so a brief gap still counts as open. */
 export const studioOpen = () => session.subscribers.size > 0 || Date.now() - session.lastSeen < 10000;
 
+const artifactRef = (a: Artifact | null): ArtifactRef | null =>
+  a && { url: a.url, filename: a.filename, sha256: a.sha256, bytes: a.bytes, revision: a.revision };
+
 export function snapshot() {
   const { revision, stage, design, brief, build, approved, order, rfq } = session;
-  return { revision, stage, design, brief, build, approved, order, rfq, studio_connected: studioOpen() };
+  return { revision, stage, design, brief, build, approved, order, rfq, artifact: artifactRef(session.artifact ?? null),
+    studio_connected: studioOpen() };
+}
+
+/** The page uploads the STL it exported for the approved revision. */
+export async function recordArtifact(revision: number, data: Uint8Array) {
+  const { approved } = session;
+  if (!approved || approved.revision !== revision || revision !== session.revision)
+    throw new CommandError("This STL is not for the approved revision.", 409);
+  if (data.byteLength < 84 || data.byteLength > 20_000_000) throw new CommandError("That is not a usable STL file.");
+  const triangles = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(80, true);
+  if (data.byteLength !== 84 + triangles * 50) throw new CommandError("Only binary STL files are accepted.");
+  const { createHash, randomUUID } = await import("node:crypto");
+  const key = randomUUID();
+  session.artifact = { key, data, url: `/api/artifacts/${key}`, filename: approved.stl_file, revision,
+    sha256: createHash("sha256").update(data).digest("hex"), bytes: data.byteLength };
+  for (const wait of artifactWaiters.splice(0)) wait();
+  return artifactRef(session.artifact)!;
+}
+export const artifactBytes = (key: string) => (session.artifact?.key === key ? session.artifact : null);
+const artifactWaiters: (() => void)[] = [];
+function waitForArtifact(ms: number) {
+  if (session.artifact?.revision === session.revision) return Promise.resolve();
+  return new Promise<void>(resolve => { const t = setTimeout(resolve, ms); artifactWaiters.push(() => { clearTimeout(t); resolve(); }); });
 }
 
 export const stlName = (design: Design) =>
@@ -143,6 +174,7 @@ async function startDesign(type: "design.requested" | "design.revised", design: 
   session.approved = null;
   session.order = null;
   session.rfq = null;
+  session.artifact = null;
   const revision = session.revision;
   const studio = studioOpen();
   emit({ type, revision, design });
@@ -224,6 +256,8 @@ export async function runCommand(type: string, args: Args) {
       const quantity = Math.max(1, Math.min(500, Math.round(Number(args.quantity) || 1)));
       const material = String(args.material || "PLA");
       if (args.route === "manufacture") {
+        await waitForArtifact(10_000);
+        const stl = session.artifact?.revision === approved.revision ? artifactRef(session.artifact) ?? undefined : undefined;
         const to = String(args.to || process.env.FIK_MANUFACTURER_EMAIL || "");
         const name = designTitle(design);
         session.rfq = {
@@ -246,11 +280,12 @@ export async function runCommand(type: string, args: Args) {
             "The Fik team (X26 hackathon)",
           ].filter((line, i, all) => line !== "" || all[i - 1] !== "").join("\n"),
           attachment: approved.stl_file,
+          stl,
         };
         session.stage = "rfq_drafted";
         emit({ type: "order.status", status: "Request for quote drafted for the manufacturer" });
         return { route: "manufacture", rfq: session.rfq,
-          next: "Send this email with your email integration, attaching the STL from the user's Downloads folder." };
+          next: "Send this email with your email integration and attach the STL file at attachment_path." };
       }
       const rate = MATERIALS[material.toLowerCase()] ?? MATERIALS.pla;
       const cm3 = (build.volume_mm3 ?? 0) / 1000;

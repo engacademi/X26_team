@@ -3,6 +3,10 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { readFileSync } from "node:fs";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 // VoiceOS glance helper, inlined as the integration SDK does.
 function glanceResult(blocks: Array<Record<string, unknown> & { type: string }>) {
@@ -163,6 +167,22 @@ server.registerTool("approve_design", {
   ]) });
 });
 
+/**
+ * Downloads the approved STL from Studio, checks its SHA-256 and saves it to a private temp file,
+ * so VoiceOS's email integration can attach a real local file to the RFQ.
+ */
+async function attachment(file: { url: string; filename: string; sha256: string }) {
+  if (!/^\/api\/artifacts\/[a-zA-Z0-9-]+$/.test(file.url) || !/^[A-Za-z0-9._-]+\.stl$/.test(file.filename))
+    throw Error("Invalid STL reference from Studio.");
+  const response = await fetch(`${API}${file.url}`, { headers: { authorization: `Bearer ${TOKEN}` }, signal: AbortSignal.timeout(10_000) });
+  if (!response.ok) throw Error(`Studio returned ${response.status} for the STL.`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (createHash("sha256").update(bytes).digest("hex") !== file.sha256) throw Error("STL checksum mismatch.");
+  const path = join(await mkdtemp(join(tmpdir(), "fik-rfq-")), file.filename);
+  await writeFile(path, bytes, { mode: 0o600 });
+  return path;
+}
+
 server.registerTool("fabricate", {
   title: "Make it",
   description: describe("fabricate"),
@@ -175,11 +195,18 @@ server.registerTool("fabricate", {
   },
 }, async args => {
   const result = await command("fabricate", args);
-  if (result.route === "manufacture")
+  if (result.route === "manufacture") {
+    if (result.rfq?.stl) {
+      try { result.attachment_path = await attachment(result.rfq.stl); }
+      catch (error) { result.attachment_error = (error as Error).message; }
+    }
+    if (!result.attachment_path)
+      result.next = "Send this email with your email integration. The STL could not be attached automatically; say it is available on request.";
     return jsonResult({ ...result, ...glanceResult([
       { type: "header", icon: "mail", title: "Request for quote", trailing: "Draft ready" },
-      { type: "keyValue", pairs: cap([["To", result.rfq.to || "(add a recipient)"], ["Subject", result.rfq.subject], ["Attach", result.rfq.attachment]]) },
+      { type: "keyValue", pairs: cap([["To", result.rfq.to || "(add a recipient)"], ["Subject", result.rfq.subject], ["Attach", result.attachment_path ? result.rfq.attachment : "Not attached"]]) },
     ]) });
+  }
   const o = result.order;
   return jsonResult({ ...result, ...glanceResult([
     { type: "header", icon: "home", title: "3D print order", trailing: o.id },

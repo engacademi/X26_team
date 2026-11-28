@@ -46,6 +46,8 @@ export default function Studio() {
   const [stage, setStage] = useState<Stage | null>(null);
   const [design, setDesign] = useState<Design | null>(null);
   const [revision, setRevision] = useState(0);
+  const revisionRef = useRef(0);
+  useEffect(() => { revisionRef.current = revision; }, [revision]);
   const [result, setResult] = useState<BuildResult | null>(null);
   const [error, setError] = useState("");
   const [log, setLog] = useState<{ text: string; commands?: string[] }[]>([]);
@@ -113,6 +115,8 @@ export default function Studio() {
         if (!frame.current) throw Error("The CAD editor is not loaded.");
         const blob = await exportStl(frame.current, solid.current, name);
         setStl(old => { if (old) URL.revokeObjectURL(old.url); return { url: URL.createObjectURL(blob), name: `${name}.stl`, size: blob.size }; });
+        // Keep a checked server copy so the VoiceOS bridge can attach the STL to the RFQ email.
+        await fetch(`${api}/api/artifacts?revision=${revisionRef.current}`, { method: "POST", body: blob }).catch(() => {});
         narrate("STL exported and ready to print.");
       } catch (e) { setError(`STL export failed: ${(e as Error).message}`); }
     });

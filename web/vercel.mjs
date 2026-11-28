@@ -4,17 +4,10 @@ const backend = new URL(process.env.FIK_API_URL);
 if (backend.protocol !== "https:" || backend.username || backend.password)
   throw new Error("Set FIK_API_URL to the HTTPS Railway service origin.");
 
-const paths = [
-  "/",
-  "/rehearsal/:path*",
-  "/solidcraft/:path*",
-  "/api/session",
-  "/api/events",
-  "/api/commands",
-  "/api/build-result",
-  "/api/artifacts/:path*",
-];
-
+// Everything except Vercel's own /api/health function goes to the unified Studio on Railway.
 export const config = {
-  rewrites: paths.map((source) => ({ source, destination: backend.origin + source })),
+  rewrites: [
+    { source: "/", destination: backend.origin + "/" },
+    { source: "/:path((?!api/health$).*)", destination: backend.origin + "/:path" },
+  ],
 };
