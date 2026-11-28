@@ -12,6 +12,7 @@ const paths = [
   "/favicon.ico",
   "/icon.svg",
   "/solidcraft/:path*",
+  "/demo/:path*",
   "/api/session",
   "/api/events",
   "/api/chat",
