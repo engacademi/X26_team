@@ -78,20 +78,24 @@ export default function Studio() {
     });
   }, [design, narrate]);
 
+  // Handlers change with each design; keep the latest in a ref so the event stream stays open.
+  const handlers = useRef({ build, approve, narrate });
+  useEffect(() => { handlers.current = { build, approve, narrate }; }, [build, approve, narrate]);
+
   useEffect(() => {
     if (!api) return;
     const source = new EventSource(`${api}/api/events`);
     source.onmessage = message => {
       const event = JSON.parse(message.data) as FikEvent;
       if (event.type === "design.requested" || event.type === "design.revised") {
-        setStage("Described"); build(event.design, event.revision);
-      } else if (event.type === "design.approved") approve();
+        setStage("Described"); handlers.current.build(event.design, event.revision);
+      } else if (event.type === "design.approved") handlers.current.approve();
       else if (event.type === "order.status") {
-        setStage(/ship|deliver/i.test(event.status) ? "Shipped" : "In production"); narrate(event.status);
+        setStage(/ship|deliver/i.test(event.status) ? "Shipped" : "In production"); handlers.current.narrate(event.status);
       }
     };
     return () => source.close();
-  }, [build, approve, narrate]);
+  }, []);
 
   const stand = design?.recipe === "phone_stand" ? design.params : null;
   const local = (d: { recipe: string; params?: Record<string, unknown> }) => build(d, revision + 1);
