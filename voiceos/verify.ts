@@ -5,6 +5,7 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { fileURLToPath } from "node:url";
 
 const here = (p: string) => new URL(p, import.meta.url);
 const manifest = JSON.parse(await Bun.file(here("./voiceos.integration.json")).text());
@@ -40,9 +41,9 @@ for (const tool of manifest.tools) {
 }
 
 const transport = new StdioClientTransport({
-  command: manifest.runtime.command,
+  command: manifest.runtime.command === "bun" ? process.execPath : manifest.runtime.command,
   args: manifest.runtime.args,
-  cwd: new URL(".", import.meta.url).pathname,
+  cwd: fileURLToPath(new URL(".", import.meta.url)),
   env: { ...process.env } as Record<string, string>,
   stderr: "inherit",
 });
