@@ -4,7 +4,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import {
-  badgeDefaults, colorLabel, colorWords, decorOf, designTitle, ENGRAVE_MM, normalize, RAISE_MM, shapeKey, type Design,
+  colorScheme, badgeDefaults, colorLabel, colorWords, decorOf, designTitle, ENGRAVE_MM, normalize, RAISE_MM, shapeKey, type Design,
 } from "@/lib/recipes";
 
 /** One line in the Vision to Reality chat. Cards carry the structured part of a reply. */
@@ -305,7 +305,10 @@ const DECOR_KEYS = ["text", "text_height_mm", "text_style", "body_color", "text_
 function pickDecor(args: Args) {
   const decor: Record<string, unknown> = {};
   const given = (v: unknown) => v !== undefined && v !== null && v !== "";
-  if (given(args.color)) { decor.body_color = args.color; decor.text_color = args.color; }
+  if (given(args.color)) {
+    const scheme = colorScheme(args.color);
+    Object.assign(decor, scheme ?? { body_color: args.color, text_color: args.color });
+  }
   for (const key of DECOR_KEYS) if (given(args[key])) decor[key] = args[key];
   return decor;
 }

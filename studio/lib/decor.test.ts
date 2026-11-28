@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inside } from "./profile";
-import { colorLabel, colorWords, COLORS, normalize, normalizeDecor, parseColor, placeText, profileFor, shapeKey, type Design } from "./recipes";
+import { colorLabel, colorScheme, colorWords, COLORS, normalize, normalizeDecor, parseColor, placeText, profileFor, shapeKey, type Design } from "./recipes";
 import { styleArgs } from "./style-words";
 
 describe("colours", () => {
@@ -93,3 +93,31 @@ describe("typed lettering and colour requests", () => {
     expect(styleArgs("Make an X26 keychain tag")).toEqual({});
   });
 });
+
+describe("x26 colours and colour pairs", () => {
+  const terminal = { body_color: COLORS["terminal black"], text_color: COLORS["terminal red"] };
+  it("reads brand schemes and pairs, darker colour on the body", () => {
+    expect(colorScheme("x26 colours")).toEqual(terminal);
+    expect(colorScheme("the X26 colors")).toEqual(terminal);
+    expect(colorScheme("terminal colours")).toEqual(terminal);
+    expect(colorScheme("red and black")).toEqual({ body_color: COLORS.black, text_color: COLORS.red });
+    expect(colorScheme("black and red")).toEqual({ body_color: COLORS.black, text_color: COLORS.red });
+    expect(colorScheme("white & navy")).toEqual({ body_color: COLORS.navy, text_color: COLORS.white });
+    expect(colorScheme("red")).toBeNull();
+    expect(() => colorScheme("red and sparkly")).toThrow(/not a colour/);
+  });
+  it("parses typed requests for them", () => {
+    expect(styleArgs("change the colours to the x26 colours")).toEqual({ color: "x26 colours" });
+    expect(styleArgs("make it terminal colours")).toEqual({ color: "x26 colours" });
+    expect(styleArgs("change the colours to red and black")).toEqual({ color: "red and black" });
+    expect(styleArgs("make it black with red text")).toEqual({ color: "black", text_color: "red" });
+  });
+  it("plans long text no wider than the real font draws it", () => {
+    // "X26 HACKATHON" at 10 mm measures ~120 mm in SolidCraft's built-in font.
+    const plan = profileFor(normalize({ recipe: "lanyard_badge" }));
+    const spot = placeText(plan, "X26 HACKATHON");
+    const along = Math.max(...spot.box);
+    expect(along - 3).toBeGreaterThanOrEqual(13 * 0.92 * spot.height);
+  });
+});
+

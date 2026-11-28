@@ -1,5 +1,5 @@
 import { expectedVolume, type Profile } from "./profile";
-import { ENGRAVE_MM, RAISE_MM, type TextPlacement } from "./recipes";
+import { ENGRAVE_MM, RAISE_MM, TEXT_MARGIN_MM, type TextPlacement } from "./recipes";
 
 export const LETTERING = "Lettering";
 export type Styling = {
@@ -18,6 +18,44 @@ export type Inspection = {
 export type BuildResult = {
   volume_mm3: number; expected_volume_mm3: number; bbox?: { min: number[]; max: number[] }; lettering_mm3?: number;
 };
+
+/** The drawn text's extent in the sketch being edited, from every curve point SolidCraft reports. */
+async function textBounds(api: SolidApi) {
+  const sketch = (await api.execute("sketch.inspect", {})) as { curves: Record<string, unknown>[] };
+  const xs: number[] = [], ys: number[] = [];
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v) && v.length === 2 && v.every(n => typeof n === "number")) { xs.push(v[0]); ys.push(v[1]); }
+    else if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  sketch.curves.forEach(walk);
+  if (!xs.length) throw Error("The lettering sketch has no curves.");
+  const link = sketch.curves.find(c => typeof c.link === "string")?.link as string | undefined;
+  return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys), link };
+}
+
+/**
+ * Glyph widths vary by font, so the planned size is only an estimate. Measure the real text, then shrink and
+ * re-centre it inside the space the plan cleared for it, so it never spills off the part or onto a hole.
+ */
+export async function fitText(api: SolidApi, text: string, placement: TextPlacement) {
+  const [cx, cy] = placement.center;
+  const room = { w: placement.box[0] - 2 * TEXT_MARGIN_MM, h: placement.box[1] - 2 * TEXT_MARGIN_MM };
+  let b = await textBounds(api);
+  const w = b.x1 - b.x0, h = b.y1 - b.y0;
+  const scale = Math.min(1, room.w / w, room.h / h) * 0.97;
+  const height = Math.floor(placement.height * scale * 10) / 10;
+  if (height < 3) throw Error(`"${text}" does not fit on this part; use shorter text or make the part bigger.`);
+  // Text scales about its anchor, so move the anchor to put the scaled middle on the planned centre.
+  const mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2, k = height / placement.height;
+  const at = [cx - k * (mx - placement.at[0]), cy - k * (my - placement.at[1])];
+  await api.execute("sketch.edit_text", { ...(b.link ? { link: b.link } : { entity: "l1" }), height, at });
+  b = await textBounds(api);
+  const slack = 0.3;
+  if (b.x1 - b.x0 > room.w + slack || b.y1 - b.y0 > room.h + slack
+    || Math.abs((b.x0 + b.x1) / 2 - cx) > 0.5 || Math.abs((b.y0 + b.y1) / 2 - cy) > 0.5)
+    throw Error(`"${text}" does not fit on this part; use shorter text or make the part bigger.`);
+  return height;
+}
 
 /** Colours the base and lettering bodies in the preview. Runs again on its own for a colour-only change. */
 export async function applyColors(api: SolidApi, title: string, { body_color, text_color }: Styling) {
@@ -104,6 +142,7 @@ export async function playProfile(
         plane: { origin: [0, 0, plan.thickness_mm], x_dir: [1, 0, 0], y_dir: [0, 1, 0] }, name: "Lettering sketch",
       });
       await api.execute("sketch.text", { text, at: placement.at, height: placement.height, align: "center", angle: placement.angle });
+      await fitText(api, text, placement);
       await api.execute("sketch.finish", {});
       await api.execute("solid.extrude", { distance: ENGRAVE_MM, direction: "negative", operation: "cut" });
     });
@@ -121,6 +160,7 @@ export async function playProfile(
         plane: { origin: [0, 0, plan.thickness_mm], x_dir: [1, 0, 0], y_dir: [0, 1, 0] }, name: "Lettering sketch",
       });
       await api.execute("sketch.text", { text, at: placement.at, height: placement.height, align: "center", angle: placement.angle });
+      await fitText(api, text, placement);
       await api.execute("sketch.finish", {});
       await api.execute("solid.extrude", { distance: RAISE_MM, direction: "positive", operation: "new_body", body_name: LETTERING });
     });

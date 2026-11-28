@@ -29,6 +29,26 @@ export function parseColor(value: unknown): string {
   throw Error(`"${String(value)}" is not a colour Vision knows. Use a name like black, white, red, blue, green, yellow, orange, purple, grey, terminal black, terminal red, or a hex code like #3D5EEB.`);
 }
 
+const luminance = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+/**
+ * A two-part colour request for the whole design, or null for a single colour.
+ * "x26 colours" or "terminal colours" → terminal black body, terminal red lettering.
+ * "red and black" → the darker colour on the body, the other on the lettering, in either order.
+ */
+export function colorScheme(value: unknown): { body_color: string; text_color: string } | null {
+  const raw = String(value ?? "").trim().toLowerCase().replace(/^the\s+/, "").replace(/\s+/g, " ");
+  if (/^(x26|terminal|hackathon|x26 hackathon|terminal x26|brand)( (colou?rs?|colou?r scheme|scheme|style|theme|look))?$/.test(raw))
+    return { body_color: COLORS["terminal black"], text_color: COLORS["terminal red"] };
+  const pair = raw.split(/\s+(?:and|&|with|on)\s+|\s*\/\s*/);
+  if (pair.length !== 2) return null;
+  const [a, b] = pair.map(parseColor);
+  return luminance(a) <= luminance(b) ? { body_color: a, text_color: b } : { body_color: b, text_color: a };
+}
+
 const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
 
 /** Cleans text and colours. Terminal lettering defaults to the Terminal style: black body, red text. */
@@ -79,8 +99,11 @@ export function colorWords(design: Design) {
 }
 
 export type TextPlacement = { at: Point; height: number; angle: number; center: Point; box: [number, number] };
-const CHAR_W = 0.7; // glyph advance per mm of text height, a little generous for capitals
-const MARGIN = 1.5;
+// Glyph advance per mm of text height. Measured on the built-in font: "X26 HACKATHON" at 10 mm is ~120 mm wide.
+// The build measures the real text and shrinks it to fit, so this only needs to be close.
+const CHAR_W = 0.95;
+export const TEXT_MARGIN_MM = 1.5;
+const MARGIN = TEXT_MARGIN_MM;
 
 function segmentsCross(a: Point, b: Point, c: Point, d: Point) {
   const cr = (p: Point, q: Point, r: Point) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
