@@ -664,7 +664,7 @@
     {
       "name": "pair_studio",
       "title": "Pair with Fik Studio",
-      "description": "Connect to the user's Fik Studio page when it runs on the hosted site (x26team.vercel.app). The page shows a 4-digit pairing code at the top left; call this with it when the user says something like 'pair Fik with code 4821', or when another Fik tool says VoiceOS must pair first. Later tools then drive that page. Not needed for a Studio running on this computer.",
+      "description": "Connect to the user's Fik Studio page when it runs on the hosted site (x26team.vercel.app). The page shows a 4-digit pairing code at the top left; call this with it when the user says something like 'pair Vision with code 4821' or 'pair Fik with code 4821' (Vision is the Studio's name on screen), or when another Fik tool says VoiceOS must pair first. Later tools then drive that page. Not needed for a Studio running on this computer.",
       "inputSchema": {
         "type": "object",
         "properties": {

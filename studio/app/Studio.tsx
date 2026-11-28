@@ -207,7 +207,7 @@ export default function Studio() {
           <div className={styles.pair} data-paired={pair.paired || undefined}>
             <span className={styles.pairLabel}>{pair.paired ? "VoiceOS paired" : "Pairing code"}</span>
             <strong className={styles.pairCode} aria-label={`Pairing code ${pair.code.split("").join(" ")}`}>{pair.code}</strong>
-            {!pair.paired && <span className={styles.pairHint}>Tell VoiceOS: &ldquo;Pair Fik with code {pair.code}.&rdquo;</span>}
+            {!pair.paired && <span className={styles.pairHint}>Tell VoiceOS: &ldquo;Pair Vision with code {pair.code}.&rdquo;</span>}
           </div>
         )}
         <ol className={styles.stages}>
@@ -241,7 +241,7 @@ export default function Studio() {
               <div className={`${styles.card} ${styles.mode}`}>
                 <strong>Speak it</strong>
                 <p>Hold <kbd>option</kbd> <kbd>control</kbd> and tell VoiceOS: &ldquo;We&rsquo;re hosting the X26 hackathon, make us a lanyard badge.&rdquo;</p>
-                {pair.code && !pair.paired && <p className={styles.hint}>First pair it with this page: &ldquo;Pair Fik with code {pair.code}.&rdquo;</p>}
+                {pair.code && !pair.paired && <p className={styles.hint}>First pair it with this page: &ldquo;Pair Vision with code {pair.code}.&rdquo;</p>}
               </div>
               <div className={`${styles.card} ${styles.mode}`}>
                 <strong>Or type it</strong>
