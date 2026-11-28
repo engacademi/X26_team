@@ -4,12 +4,22 @@ const backend = new URL(process.env.FIK_API_URL);
 if (backend.protocol !== "https:" || backend.username || backend.password)
   throw new Error("Set FIK_API_URL to the HTTPS Railway service origin.");
 
-// Everything except Vercel's own /api/health function goes to the unified Studio on Railway: the page,
-// /solidcraft, /health and every Studio route (/api/session, /api/events, /api/chat, /api/commands,
-// /api/build-result, /api/artifacts). Cookies and the VoiceOS x-fik-pair header pass through unchanged.
+// The unified Studio on Railway: the page, its Next.js assets, the embedded SolidCraft editor and every
+// Studio route. Vercel's own /api/health stays here. Cookies and the VoiceOS x-fik-pair header pass through.
+const paths = [
+  "/",
+  "/_next/:path*",
+  "/favicon.ico",
+  "/solidcraft/:path*",
+  "/api/session",
+  "/api/events",
+  "/api/chat",
+  "/api/commands",
+  "/api/build-result",
+  "/api/artifacts",
+  "/api/artifacts/:path*",
+];
+
 export const config = {
-  rewrites: [
-    { source: "/", destination: backend.origin + "/" },
-    { source: "/:path((?!api/health$).*)", destination: backend.origin + "/:path" },
-  ],
+  rewrites: paths.map((source) => ({ source, destination: backend.origin + source })),
 };

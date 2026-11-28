@@ -27,7 +27,7 @@ When the manufacture route drafts a request for quote, the integration downloads
 
 ## Hosted Studio
 
-The root `Dockerfile` builds `studio/` and runs it on Railway with `FIK_HOSTED=1`, next to the MySQL health check, which stays at `/health`. The Vercel project rooted at `web/` keeps its own `/api/health` and forwards every other path, `/api/chat` and `/api/events` included, to the Railway origin in `FIK_API_URL`.
+The root `Dockerfile` builds `studio/` and runs it on Railway with `FIK_HOSTED=1`, next to the MySQL health check, which stays at `/health`. The Vercel project rooted at `web/` keeps its own `/api/health` and forwards the Studio's paths to the Railway origin in `FIK_API_URL`: the page, `/_next`, `/solidcraft` and the `/api` routes, `/api/chat` included. `web/vercel.mjs` lists them.
 
 In hosted mode each browser gets its own session, kept in an HttpOnly `fik_studio` cookie, and Studio shows a 4-digit pairing code at the top left. VoiceOS sends that code in an `x-fik-pair` header with every call, so it drives that page and no other. Say "Pair Fik with code 4821" and the `pair_studio` tool stores the code, or start the bridge with `--pair=4821` (or `FIK_PAIR_CODE`). A local Studio from `npm run dev` keeps one session and needs no code.
 
@@ -47,7 +47,7 @@ To drive the hosted Studio, give VoiceOS the bridge command with two extra argum
 
    The service also needs `FIK_SERVICE_TOKEN` and the `MYSQL*` variables for `/health`. `FIK_HOSTED=1` comes from the Dockerfile. `FIK_ORDER_STEP_MS`, `FIK_BUILD_WAIT_MS` and `FIK_MANUFACTURER_EMAIL` are optional.
 2. Deploy `fik-api` from `main` after merging, or from a checkout with `railway up --service fik-api --detach`. A later deploy from GitHub replaces a `railway up` deploy.
-3. Vercel needs `FIK_API_URL=https://fik-api-production.up.railway.app` and `FIK_SERVICE_TOKEN` on the project rooted at `web/`. New Studio routes need no Vercel change.
+3. Vercel needs `FIK_API_URL=https://fik-api-production.up.railway.app` and `FIK_SERVICE_TOKEN` on the project rooted at `web/`. A new Studio route also needs an entry in `web/vercel.mjs`.
 4. Check `curl https://x26team.vercel.app/api/health` returns `{"railway":"ok","database":"ok"}`, then open https://x26team.vercel.app and look for the pairing code.
 
 ## Tests
