@@ -7,6 +7,14 @@ Fik builds an editable phone stand in SolidCraft from VoiceOS tool calls or brow
 | Badge to stand and custom flat parts from the [presenter script](docs/DEMO_SCRIPT.md) | [Studio setup](studio/README.md), port 3100 | [Badge and custom-part integration](voiceos/README.md) in `voiceos/` |
 | Phone stand with a measured STL and attachment checksum | Repository root, port 3000, using the steps below | `voiceos-stand/` |
 
+## Hosted phone-stand Studio
+
+Deploy the feature code to both services. In the existing Railway API service, use the repository root as the source directory, the root Dockerfile as the builder and the image's default start command. Keep one replica. The container serves the phone-stand UI, CAD assets and session API on Railway's assigned port. The existing authenticated MySQL health check remains at `/health` and uses the same Railway variables.
+
+Keep the Vercel project rooted at `web`, with `FIK_API_URL` set to the HTTPS Railway service origin and the existing `FIK_SERVICE_TOKEN`. Deploy Railway first, then redeploy Vercel from the same revision. Open the Vercel root URL to build a stand. The database diagnostic remains available at `/api/health`.
+
+Each browser gets a private rehearsal session. Reloading the page retains its design. Sessions live in the Railway process and expire after an hour of inactivity with Studio disconnected, or on service restart. Download the approved STL before leaving. The desktop VoiceOS bridge continues to use the local presenter session.
+
 ## Run on the demo computer
 
 Install Node.js 22.12+ and Bun. From this checkout run the following. The setup downloads the pinned SolidCraft release, checks its checksum, installs the desktop integration dependencies, builds the web app and creates a random local demo key. The Git checkout excludes the key and the downloaded CAD engine.
