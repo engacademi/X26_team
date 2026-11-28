@@ -41,30 +41,33 @@ function edgeDistance(p: Point, a: Point, b: Point) {
 /** Throws with a speakable reason when the profile cannot be built. */
 export function validateProfile(plan: Profile): Profile {
   const { outline, holes, thickness_mm } = plan;
-  if (outline.length < 3 || outline.length > 32) throw Error("The outline needs 3 to 32 corners.");
-  if (!(thickness_mm >= 0.5 && thickness_mm <= 500)) throw Error("Thickness must be 0.5 to 500 mm.");
+  if (outline.length < 3 || outline.length > 32)
+    throw Error(`The outline has ${outline.length} points; use 3 to 32 points.`);
+  if (!(thickness_mm >= 0.5 && thickness_mm <= 500)) throw Error("Thickness must be between 0.5 and 500 mm.");
   for (let i = 0; i < outline.length; i++) {
     const a = outline[i], b = outline[(i + 1) % outline.length];
-    if (!a.every(Number.isFinite)) throw Error("The outline has an invalid point.");
-    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.1) throw Error("The outline has a very short edge.");
+    if (!a.every(Number.isFinite)) throw Error(`Outline point ${i + 1} is not a pair of numbers.`);
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.1)
+      throw Error(`Outline points ${i + 1} and ${(i + 1) % outline.length + 1} are almost the same point; remove one.`);
     for (let j = i + 2; j < outline.length; j++) {
       if (i === 0 && j === outline.length - 1) continue;
       if (intersects(a, b, outline[j], outline[(j + 1) % outline.length]))
-        throw Error("The outline crosses itself.");
+        throw Error(`The outline crosses itself: edge ${i + 1} crosses edge ${j + 1}. List the points in order around the shape.`);
     }
   }
-  if (area(outline) < 1) throw Error("The outline has no usable area.");
-  for (const hole of holes) {
+  if (area(outline) < 1) throw Error("The outline encloses no area; check the points.");
+  holes.forEach((hole, i) => {
     const center: Point = [hole.x_mm, hole.y_mm], r = hole.diameter_mm / 2;
-    if (!(hole.diameter_mm >= 0.5)) throw Error("A hole is too small to print.");
-    if (!inside(center, outline) ||
-        outline.some((p, i) => edgeDistance(center, p, outline[(i + 1) % outline.length]) < r + 0.25))
-      throw Error("A hole breaks through the edge of the part.");
-  }
+    if (!(hole.diameter_mm >= 0.5)) throw Error(`Hole ${i + 1} is smaller than 0.5 mm; make it larger or remove it.`);
+    if (!inside(center, outline)) throw Error(`Hole ${i + 1} is outside the outline; move it inside the part.`);
+    const gap = Math.min(...outline.map((p, k) => edgeDistance(center, p, outline[(k + 1) % outline.length]))) - r;
+    if (gap < 0.25)
+      throw Error(`Hole ${i + 1} is ${Math.max(0, gap).toFixed(1)} mm from the edge; move it inward or make it smaller.`);
+  });
   for (let i = 0; i < holes.length; i++) for (let j = i + 1; j < holes.length; j++) {
     const a = holes[i], b = holes[j];
     if (Math.hypot(a.x_mm - b.x_mm, a.y_mm - b.y_mm) < (a.diameter_mm + b.diameter_mm) / 2 + 0.25)
-      throw Error("Two holes overlap.");
+      throw Error(`Holes ${i + 1} and ${j + 1} overlap; move them apart or make them smaller.`);
   }
   return plan;
 }

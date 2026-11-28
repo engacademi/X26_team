@@ -30,29 +30,35 @@ export async function waitForSolid(frame: HTMLIFrameElement, timeoutMs = 120000)
 
 /**
  * Builds the profile in a fresh document, one visible step at a time.
- * onStep receives a caption for each step so the page can narrate the build.
+ * onStep receives a caption and the SolidCraft commands of each step so the page can narrate the build.
  */
-export async function playProfile(api: SolidApi, plan: Profile, onStep: (caption: string) => void, pauseMs = 900) {
-  const step = async (caption: string, run: () => Promise<unknown>) => {
-    onStep(caption);
+export async function playProfile(
+  api: SolidApi, plan: Profile, onStep: (caption: string, commands?: string[]) => void,
+  { pauseMs = 900, holeCaption }: { pauseMs?: number; holeCaption?: string } = {},
+) {
+  const step = async (caption: string, commands: string[], run: () => Promise<unknown>) => {
+    onStep(caption, commands);
     await run();
     await sleep(pauseMs);
   };
-  await step("Opening a new design", () => api.request("ui.documents", { action: "new" }));
-  await step("Sketching the outline", async () => {
+  await step("Opening a new design", ["ui.documents new"], () => api.request("ui.documents", { action: "new" }));
+  await step("Sketching the outline", ["sketch.create XY", `sketch.line ${plan.outline.length} points, closed`, "sketch.finish"], async () => {
     await api.execute("sketch.create", { plane: "XY", name: `${plan.title} outline` });
     await api.execute("sketch.line", { points: plan.outline, closed: true, ids: plan.outline.map((_, i) => `edge-${i + 1}`) });
     await api.execute("sketch.finish", {});
     await fit(api);
   });
-  await step(`Extruding ${plan.thickness_mm} mm`, async () => {
+  await step(`Extruding ${plan.thickness_mm} mm`, [`solid.extrude ${plan.thickness_mm} mm, new body`], async () => {
     await api.execute("solid.extrude", {
       distance: plan.thickness_mm, direction: "positive", operation: "new_body", body_name: plan.title,
     });
     await fit(api);
   });
   if (plan.holes.length) {
-    await step(plan.holes.length === 1 ? "Cutting the lanyard hole" : "Cutting the lanyard and cable channels", async () => {
+    const caption = holeCaption ?? `Cutting ${plan.holes.length} through hole${plan.holes.length === 1 ? "" : "s"}`;
+    const commands = ["sketch.create XY", ...plan.holes.map(h => `sketch.circle.center ⌀${h.diameter_mm} at ${h.x_mm}, ${h.y_mm}`),
+      "sketch.finish", `solid.extrude ${plan.thickness_mm} mm, cut`];
+    await step(caption, commands, async () => {
       await api.execute("sketch.create", { plane: "XY", name: "Through holes" });
       for (const h of plan.holes)
         await api.execute("sketch.circle.center", { center: [h.x_mm, h.y_mm], diameter: h.diameter_mm });
@@ -60,7 +66,7 @@ export async function playProfile(api: SolidApi, plan: Profile, onStep: (caption
       await api.execute("solid.extrude", { distance: plan.thickness_mm, direction: "positive", operation: "cut" });
     });
   }
-  onStep("Checking the model");
+  onStep("Checking the model", ["document.inspect measure"]);
   const inspection = (await api.request("document.inspect", { measure: true, sketch_counts: true })) as Inspection;
   const body = inspection.bodies[0];
   if (inspection.bodies.length !== 1 || inspection.timeline.some(f => f.error) || typeof body?.volume_mm3 !== "number")

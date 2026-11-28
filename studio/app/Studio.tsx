@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { normalize, profileFor, type Design } from "@/lib/recipes";
+import { designTitle, normalize, profileFor, type Design } from "@/lib/recipes";
+import type { Profile } from "@/lib/profile";
+import MockDesign from "./MockDesign";
 import { exportStl, playProfile, showAgentCursor, waitForSolid, type BuildResult, type SolidApi } from "@/lib/playback";
 import styles from "./studio.module.css";
 
@@ -13,6 +15,27 @@ type FikEvent =
 const stages = ["Described", "Designing", "Designed", "Approved", "In production", "Shipped"] as const;
 type Stage = (typeof stages)[number];
 const api = process.env.NEXT_PUBLIC_FIK_API ?? "";
+const MOCK_MS = 2500;
+
+const sampleKeychain = { recipe: "custom_part", params: {
+  title: "X26 keychain tag", thickness_mm: 3,
+  outline_mm: [[0, 0], [40, 0], [50, 10], [50, 20], [40, 30], [0, 30]],
+  holes: [{ x_mm: 42, y_mm: 15, diameter_mm: 5 }],
+} };
+
+/** Readable key numbers for the side panel. */
+function summary(design: Design): [string, string][] {
+  if (design.recipe === "custom_part") {
+    const { outline_mm, holes, thickness_mm } = design.params;
+    const w = Math.max(...outline_mm.map(p => p[0])), h = Math.max(...outline_mm.map(p => p[1]));
+    return [["Size", `${Math.round(w * 10) / 10} × ${Math.round(h * 10) / 10} mm`], ["Thickness", `${thickness_mm} mm`],
+      ["Holes", holes.length ? holes.map(x => `⌀${x.diameter_mm}`).join(", ") : "none"], ["Outline", `${outline_mm.length} points`]];
+  }
+  return Object.entries(design.params).map(([k, v]) => {
+    const name = k.replace(/_mm$|_deg$/, "").replaceAll("_", " ");
+    return [name[0].toUpperCase() + name.slice(1), `${v}${k.endsWith("_mm") ? " mm" : k.endsWith("_deg") ? "°" : ""}`];
+  });
+}
 
 export default function Studio() {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -25,12 +48,13 @@ export default function Studio() {
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<BuildResult | null>(null);
   const [error, setError] = useState("");
-  const [log, setLog] = useState<string[]>([]);
+  const [log, setLog] = useState<{ text: string; commands?: string[] }[]>([]);
+  const [mock, setMock] = useState<{ plan: Profile; leaving: boolean } | null>(null);
   const [stl, setStl] = useState<{ url: string; name: string; size: number } | null>(null);
 
-  const narrate = useCallback((text: string) => {
+  const narrate = useCallback((text: string, commands?: string[]) => {
     setCaption(text);
-    setLog(l => [...l.slice(-7), text]);
+    setLog(l => (l[l.length - 1]?.text === text && !commands ? l : [...l.slice(-9), { text, commands }]));
   }, []);
 
   useEffect(() => {
@@ -50,14 +74,26 @@ export default function Studio() {
       setError("");
       try {
         const next = normalize(raw);
+        const plan = profileFor(next);
         setDesign(next); setRevision(rev); setStage("Designing"); setResult(null); setStl(null);
-        const built = await playProfile(engine, profileFor(next), narrate);
+        // Show the 2D mock design first, then fade it and build the real model underneath.
+        narrate("Drafting a mock design", [`${plan.outline.length}-point outline`, `${plan.holes.length} hole${plan.holes.length === 1 ? "" : "s"}`]);
+        setMock({ plan, leaving: false });
+        await new Promise(r => setTimeout(r, MOCK_MS));
+        setMock({ plan, leaving: true });
+        await new Promise(r => setTimeout(r, 500));
+        setMock(null);
+        const built = await playProfile(engine, plan, narrate, {
+          holeCaption: next.recipe === "lanyard_badge" ? "Cutting the lanyard hole"
+            : next.recipe === "phone_stand" ? "Cutting the lanyard and cable channels" : undefined,
+        });
         setResult(built); setStage("Designed");
-        narrate(next.recipe === "lanyard_badge" ? "Your X26 lanyard badge is ready." : "Your badge is now a phone stand.");
+        narrate(next.recipe === "lanyard_badge" ? "Your X26 lanyard badge is ready."
+          : next.recipe === "phone_stand" ? "Your badge is now a phone stand." : `${designTitle(next)} is ready.`);
         if (api) await fetch(`${api}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ revision: rev, design: next, ...built }) }).catch(() => {});
       } catch (e) {
-        setError((e as Error).message); setStage("Described");
+        setMock(null); setError((e as Error).message); setStage("Described");
         if (api) await fetch(`${api}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ revision: rev, error: (e as Error).message }) }).catch(() => {});
       }
@@ -68,7 +104,8 @@ export default function Studio() {
     queue.current = queue.current.then(async () => {
       if (!solid.current || !design) return;
       setStage("Approved"); narrate("Approved. Exporting the STL for printing.");
-      const name = design.recipe === "lanyard_badge" ? "X26-lanyard-badge" : "X26-lanyard-stand";
+      const name = design.recipe === "lanyard_badge" ? "X26-lanyard-badge" : design.recipe === "phone_stand" ? "X26-lanyard-stand"
+        : designTitle(design).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "custom-part";
       try {
         if (!frame.current) throw Error("The CAD editor is not loaded.");
         const blob = await exportStl(frame.current, solid.current, name);
@@ -115,16 +152,17 @@ export default function Studio() {
         <iframe ref={frame} className={styles.cad} title="SolidCraft CAD editor" src="/solidcraft/index.html?webgl" />
         <p className={styles.caption} role="status" aria-live="polite">{caption}</p>
         {error && <p className={styles.error} role="alert">{error}</p>}
+        {mock && <MockDesign plan={mock.plan} leaving={mock.leaving} />}
         <p className={styles.credit}>Built on open-source SolidCraft</p>
       </main>
 
       <aside className={styles.side}>
-        <h2>{design ? (design.recipe === "lanyard_badge" ? "X26 lanyard badge" : "X26 lanyard phone stand") : "No design yet"}</h2>
+        <h2>{design ? designTitle(design) : "No design yet"}</h2>
         {design && <p className={styles.meta}>Revision {revision}</p>}
         {design && (
           <dl className={styles.params}>
-            {Object.entries(design.params).map(([k, v]) => (
-              <div key={k}><dt>{k.replace(/_mm$|_deg$/, "").replaceAll("_", " ")}</dt><dd>{String(v)}{k.endsWith("_mm") ? " mm" : k.endsWith("_deg") ? "°" : ""}</dd></div>
+            {summary(design).map(([k, v]) => (
+              <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
             ))}
           </dl>
         )}
@@ -133,7 +171,9 @@ export default function Studio() {
         {stl && <a className={styles.download} href={stl.url} download={stl.name}>Download {stl.name} ({Math.round(stl.size / 1024)} KB)</a>}
 
         <h3>Build log</h3>
-        <ol className={styles.log}>{log.map((l, i) => <li key={i}>{l}</li>)}</ol>
+        <ol className={styles.log}>{log.map((l, i) => (
+          <li key={i}>{l.text}{l.commands?.length ? <code>{l.commands.join(" → ")}</code> : null}</li>
+        ))}</ol>
 
         <details className={styles.fallback}>
           <summary>Controls without voice</summary>
@@ -142,6 +182,7 @@ export default function Studio() {
             <button disabled={!ready} onClick={() => local({ recipe: "phone_stand", params: stand ?? {} })}>Turn it into a phone stand</button>
             <button disabled={!ready || !stand} onClick={() => local({ recipe: "phone_stand", params: { ...stand, viewing_angle_deg: 60 } })}>Angle 60°</button>
             <button disabled={!ready || !stand} onClick={() => local({ recipe: "phone_stand", params: { ...stand, viewing_angle_deg: 70 } })}>Angle 70°</button>
+            <button disabled={!ready} onClick={() => local(sampleKeychain)}>Custom part: keychain tag</button>
             <button disabled={!ready || !result} onClick={approve}>Approve and export STL</button>
           </div>
         </details>

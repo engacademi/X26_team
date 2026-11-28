@@ -1,5 +1,5 @@
 // In-memory Fik session for the local demo. Lives on globalThis so it survives hot reloads.
-import { badgeDefaults, normalize, type Design } from "@/lib/recipes";
+import { badgeDefaults, designTitle, normalize, type Design } from "@/lib/recipes";
 
 export type FikEvent =
   | { type: "design.requested" | "design.revised"; revision: number; design: Design }
@@ -70,7 +70,8 @@ export function snapshot() {
 }
 
 export const stlName = (design: Design) =>
-  `${design.recipe === "lanyard_badge" ? "X26-lanyard-badge" : "X26-lanyard-stand"}.stl`;
+  `${design.recipe === "lanyard_badge" ? "X26-lanyard-badge" : design.recipe === "phone_stand" ? "X26-lanyard-stand"
+    : designTitle(design).replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "custom-part"}.stl`;
 
 /** Waits for the open Studio page to report the build for this revision. */
 function waitForBuild(revision: number, ms: number): Promise<Build | null> {
@@ -117,7 +118,9 @@ function pickParams(recipe: keyof typeof RECIPE_PARAMS, args: Args) {
   return params;
 }
 
-const suggestion = (design: Design) => design.recipe === "lanyard_badge"
+const suggestion = (design: Design) => design.recipe === "custom_part"
+  ? "Describe what was built in one sentence, then offer one A/B change (for example thicker or thinner, a bigger or smaller hole, rounder corners). When the user is happy, call approve_design."
+  : design.recipe === "lanyard_badge"
   ? "Offer to turn this badge into a phone stand: angle the back, add a lip and slot for the phone, and run a charging-cable channel, keeping the lanyard channel. Ask for the phone's thickness in its case."
   : "Offer an A/B choice, for example a 60 or 70 degree viewing angle, or with or without the cable channel. When the user is happy, call approve_design.";
 
@@ -146,10 +149,26 @@ async function startDesign(type: "design.requested" | "design.revised", design: 
   };
 }
 
+/** Agent-supplied geometry: an invalid shape is a normal result the agent fixes and retries, not an error. */
+function tryCustom(params: Record<string, unknown>): Design | { ok: false; reason: string; next: string } {
+  try {
+    return normalize({ recipe: "custom_part", params });
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message,
+      next: "Fix the shape as the reason says and call the tool again. Do not ask the user unless the fix changes what they asked for." };
+  }
+}
+
 const MATERIALS: Record<string, number> = { pla: 0.12, petg: 0.15, resin: 0.3 }; // USD per cm³
 
 export async function runCommand(type: string, args: Args) {
   switch (type) {
+    case "design_custom_part": {
+      session.brief = typeof args.brief === "string" ? args.brief : "";
+      const design = tryCustom({ title: args.title, outline_mm: args.outline_mm, holes: args.holes, thickness_mm: args.thickness_mm });
+      if ("ok" in design) return design;
+      return { ok: true, ...(await startDesign("design.requested", design)) };
+    }
     case "design_object": {
       const recipe = (args.recipe as string) || "lanyard_badge";
       if (recipe !== "lanyard_badge" && recipe !== "phone_stand")
@@ -159,6 +178,16 @@ export async function runCommand(type: string, args: Args) {
     }
     case "revise_design": {
       const current = session.design;
+      if ((args.recipe === "custom_part" || (!args.recipe && current?.recipe === "custom_part"))) {
+        const base = current?.recipe === "custom_part" ? current.params : undefined;
+        const pick = (key: string, fallback: unknown) => (args[key] === undefined || args[key] === null || args[key] === "" ? fallback : args[key]);
+        const design = tryCustom({
+          title: pick("title", base?.title), outline_mm: pick("outline_mm", base?.outline_mm),
+          holes: pick("holes", base?.holes ?? []), thickness_mm: pick("thickness_mm", base?.thickness_mm),
+        });
+        if ("ok" in design) return design;
+        return { ok: true, ...(await startDesign("design.revised", design)) };
+      }
       const recipe = (args.recipe as string) || current?.recipe || "lanyard_badge";
       if (recipe !== "lanyard_badge" && recipe !== "phone_stand")
         throw new CommandError(`Fik can make a lanyard_badge or a phone_stand, not "${recipe}".`);
@@ -185,7 +214,7 @@ export async function runCommand(type: string, args: Args) {
       const material = String(args.material || "PLA");
       if (args.route === "manufacture") {
         const to = String(args.to || process.env.FIK_MANUFACTURER_EMAIL || "");
-        const name = design.recipe === "lanyard_badge" ? "X26 lanyard badge" : "X26 lanyard phone stand";
+        const name = designTitle(design);
         session.rfq = {
           to,
           subject: `Request for quote: ${name}, quantity ${quantity}`,
@@ -194,7 +223,9 @@ export async function runCommand(type: string, args: Args) {
             "",
             `We would like a quote to manufacture ${quantity} × ${name} in ${material}.`,
             `Revision ${approved.revision}; part volume ${(Math.round(build.volume_mm3 ?? 0) / 1000).toFixed(1)} cm³.`,
-            `Parameters: ${Object.entries(design.params).map(([k, v]) => `${k} ${v}`).join(", ")}.`,
+            design.recipe === "custom_part"
+              ? `Flat part, ${design.params.thickness_mm} mm thick, ${design.params.outline_mm.length}-point outline, ${design.params.holes.length} through holes.`
+              : `Parameters: ${Object.entries(design.params).map(([k, v]) => `${k} ${v}`).join(", ")}.`,
             `The STL is attached (${approved.stl_file}).`,
             args.ship_to ? `Ship to: ${args.ship_to}.` : "",
             "",

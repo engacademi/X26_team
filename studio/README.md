@@ -32,11 +32,12 @@ The session lives in memory and resets when the dev server restarts. `node tests
 ```json
 { "type": "design.requested", "revision": 1, "design": { "recipe": "lanyard_badge", "params": {} } }
 { "type": "design.revised", "revision": 2, "design": { "recipe": "phone_stand", "params": { "device_thickness_mm": 9, "viewing_angle_deg": 70 } } }
+{ "type": "design.requested", "revision": 3, "design": { "recipe": "custom_part", "params": { "title": "X26 keychain tag", "outline_mm": [[0, 0], [40, 0], [50, 10], [50, 20], [40, 30], [0, 30]], "holes": [{ "x_mm": 42, "y_mm": 15, "diameter_mm": 5 }], "thickness_mm": 3 } } }
 { "type": "design.approved", "revision": 2 }
 { "type": "order.status", "status": "Printing" }
 ```
 
-Parameters outside their printable range are clamped; see `lib/recipes.ts` for the ranges and defaults.
+Badge and stand parameters outside their printable range are clamped; see `lib/recipes.ts` for the ranges and defaults. A `custom_part` is any flat outline (3 to 32 points, up to 250 × 250 mm) with up to 12 round through holes. The page draws it as a 2D mock design for 2.5 seconds before building it.
 
 The page posts this to `POST /api/build-result` after each build:
 
@@ -48,6 +49,6 @@ A failed build posts `{ "revision": 2, "error": "..." }` instead, so the VoiceOS
 
 ## Tests
 
-`npm test` checks the recipe geometry. `node tests/studio-browser.mjs` drives the real SolidCraft engine through the badge, the stand and an angle change, with the dev server running on port 3100.
+`npm test` checks the recipe geometry. `node tests/studio-browser.mjs` drives the real SolidCraft engine through the badge, the stand and an angle change, with the dev server running on port 3100. `node tests/custom-e2e.mjs` sends a keychain tag and an L bracket through the API, checks a revision, the STL export and a rejected self-crossing star.
 
 SolidCraft's code is MIT or Apache 2.0, and its look is under a separate brand licence, so the release is downloaded at setup and not committed.
