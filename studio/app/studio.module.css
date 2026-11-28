@@ -8,15 +8,15 @@
   --d-window: #1B1C20; --d-card: #212226; --d-raised: #2C2D32; --d-rim: #FFFFFF14; --d-text: #F2F2F3; --d-text-2: #A1A1A6;
   display: grid; grid-template-columns: 190px minmax(380px, 460px) 1fr; height: 100vh;
   background: radial-gradient(120% 80% at 0% 0%, #E8EEFF 0%, var(--page) 60%); color: var(--ink);
-  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 15px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif; font-size: 15px;
 }
 
 /* Progress rail */
 .rail { display: flex; flex-direction: column; padding: 24px 16px; border-right: 1px solid var(--rim); }
-.brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-geist-sans), system-ui, sans-serif; font-size: 28px; font-weight: 500; letter-spacing: -.02em; color: var(--ink); margin-bottom: 32px; }
+.brand { display: flex; align-items: center; gap: 10px; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif; font-size: 28px; font-weight: 500; letter-spacing: -.02em; color: var(--ink); margin-bottom: 32px; }
 .pair { display: grid; gap: 2px; margin: -16px 0 24px; padding: 12px 14px; border-radius: 16px; background: var(--card); box-shadow: var(--shadow), 0 0 0 1px var(--rim); }
 .pairLabel { font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
-.pairCode { font-family: var(--font-geist-mono), ui-monospace, monospace; font-size: 28px; letter-spacing: .12em; color: var(--ink); }
+.pairCode { font-family: var(--font-mono), ui-monospace, monospace; font-size: 28px; letter-spacing: .12em; color: var(--ink); }
 .pairHint { font-size: 12px; line-height: 1.4; color: var(--ink-2); }
 .pair[data-paired] .pairLabel { color: #2A45C9; }
 .pair[data-paired] .pairCode { font-size: 20px; color: var(--ink-2); }
@@ -58,7 +58,7 @@
 .rows { display: grid; gap: 6px; margin: 0 0 10px; }
 .rows div { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #0F172912; padding-bottom: 6px; }
 .rows dt { color: var(--ink-3); }
-.rows dd { margin: 0; text-align: right; font-family: var(--font-geist-mono), ui-monospace, monospace; font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 500; }
+.rows dd { margin: 0; text-align: right; font-family: var(--font-mono), ui-monospace, monospace; font-size: 14px; font-variant-numeric: tabular-nums; font-weight: 500; }
 .steps { margin: 0 0 12px; padding-left: 20px; color: var(--ink-2); line-height: 1.6; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .meta { margin: 0 0 10px; color: var(--ink-2); }
@@ -123,3 +123,7 @@
   .chip, .primary, .ghost { transition: none; }
 }
 @media (forced-colors: active) { .card, .bubble { border: 1px solid CanvasText; } }
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0; font-size: 13px; color: var(--ink); }
+.swatches span { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono), ui-monospace, monospace; font-size: 12px; }
+.swatches i { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, .15); display: inline-block; }
+.swatches small { flex-basis: 100%; color: var(--ink-3); font-size: 12px; }

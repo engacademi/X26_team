@@ -1,4 +1,9 @@
 import { expectedVolume, type Profile } from "./profile";
+import type { TextPlacement } from "./recipes";
+
+export const LETTERING = "Lettering";
+export type Styling = { text?: string; placement?: TextPlacement; body_color?: string; text_color?: string };
+const RAISE_MM = 1;
 
 export type SolidApi = {
   request: (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -9,7 +14,21 @@ export type Inspection = {
   timeline: { id: number; type: string; error?: string | null }[];
   bodies: { name: string; volume_mm3?: number; bbox?: { min: number[]; max: number[] } }[];
 };
-export type BuildResult = { volume_mm3: number; expected_volume_mm3: number; bbox?: { min: number[]; max: number[] } };
+export type BuildResult = {
+  volume_mm3: number; expected_volume_mm3: number; bbox?: { min: number[]; max: number[] }; lettering_mm3?: number;
+};
+
+/** Colours the base and lettering bodies in the preview. Runs again on its own for a colour-only change. */
+export async function applyColors(api: SolidApi, title: string, { body_color, text_color }: Styling) {
+  if (body_color) await api.execute("appearance.assign", { bodies: [title], color: body_color });
+  if (!text_color) return;
+  // SolidCraft makes one body per glyph: Lettering, Lettering (2), and so on.
+  const { bodies } = (await api.request("document.inspect", {})) as Inspection;
+  const letters = bodies.map(b => b.name).filter(isLettering);
+  if (letters.length) await api.execute("appearance.assign", { bodies: letters, color: text_color });
+}
+
+const isLettering = (name: string) => name === LETTERING || name.startsWith(`${LETTERING} (`);
 
 /** Isometric view, framed on the whole model, so every build step stays in view. */
 const fit = (api: SolidApi) => api.request("ui.camera", { yaw: -Math.PI / 4, pitch: 0.61548, roll: 0, fit: true }).catch(() => {});
@@ -34,7 +53,7 @@ export async function waitForSolid(frame: HTMLIFrameElement, timeoutMs = 120000)
  */
 export async function playProfile(
   api: SolidApi, plan: Profile, onStep: (caption: string, commands?: string[]) => void,
-  { pauseMs = 900, holeCaption }: { pauseMs?: number; holeCaption?: string } = {},
+  { pauseMs = 900, holeCaption, styling = {} }: { pauseMs?: number; holeCaption?: string; styling?: Styling } = {},
 ) {
   const step = async (caption: string, commands: string[], run: () => Promise<unknown>) => {
     onStep(caption, commands);
@@ -74,8 +93,30 @@ export async function playProfile(
   const expected = expectedVolume(plan);
   if (Math.abs(body.volume_mm3 - expected) > Math.max(1, expected * 0.002))
     throw Error("The built model's volume does not match the design.");
+  let lettering_mm3: number | undefined;
+  const { text, placement } = styling;
+  if (text && placement) {
+    // The base is checked against the design first; the lettering is its own raised body on the top face.
+    await step(`Raising "${text}" ${RAISE_MM} mm`, ["sketch.create top face", `sketch.text "${text}" ${placement.height} mm`, "sketch.finish",
+      `solid.extrude ${RAISE_MM} mm, new body ${LETTERING}`], async () => {
+      await api.execute("sketch.create", {
+        plane: { origin: [0, 0, plan.thickness_mm], x_dir: [1, 0, 0], y_dir: [0, 1, 0] }, name: "Lettering sketch",
+      });
+      await api.execute("sketch.text", { text, at: placement.at, height: placement.height, align: "center", angle: placement.angle });
+      await api.execute("sketch.finish", {});
+      await api.execute("solid.extrude", { distance: RAISE_MM, direction: "positive", operation: "new_body", body_name: LETTERING });
+    });
+    const after = (await api.request("document.inspect", { measure: true })) as Inspection;
+    const base = after.bodies.find(b => b.name === plan.title), letters = after.bodies.filter(b => isLettering(b.name));
+    lettering_mm3 = letters.reduce((sum, b) => sum + (b.volume_mm3 ?? 0), 0);
+    if (after.timeline.some(f => f.error) || !base || !letters.length || after.bodies.length !== letters.length + 1 || !(lettering_mm3 > 0))
+      throw Error("The lettering did not build as clean raised letters on the part.");
+    if (Math.abs((base.volume_mm3 ?? 0) - expected) > Math.max(1, expected * 0.002))
+      throw Error("Adding the lettering changed the base part.");
+  }
+  await applyColors(api, plan.title, styling);
   await fit(api);
-  return { volume_mm3: body.volume_mm3, expected_volume_mm3: expected, bbox: body.bbox } satisfies BuildResult;
+  return { volume_mm3: body.volume_mm3, expected_volume_mm3: expected, bbox: body.bbox, lettering_mm3 } satisfies BuildResult;
 }
 
 /**

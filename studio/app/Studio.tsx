@@ -1,8 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { designTitle, normalize, profileFor, type Design } from "@/lib/recipes";
+import { decorOf, designTitle, normalize, placeText, profileFor, type Design } from "@/lib/recipes";
 import MockDesign from "./MockDesign";
-import { exportStl, playProfile, showAgentCursor, waitForSolid, type BuildResult, type SolidApi } from "@/lib/playback";
+import { applyColors, exportStl, playProfile, showAgentCursor, waitForSolid, type BuildResult, type SolidApi } from "@/lib/playback";
 import type { ChatCard, ChatEntry } from "./api/_lib/store";
 import styles from "./studio.module.css";
 import VisionLogo from "./VisionLogo";
@@ -18,22 +18,37 @@ const stages = ["Vision", "Specs", "Mockups", "Live build", "Production", "Shipp
 type Stage = (typeof stages)[number];
 /** Same origin by default; set NEXT_PUBLIC_FIK_API only when the API runs elsewhere. */
 const apiBase = process.env.NEXT_PUBLIC_FIK_API ?? "";
+
+/** Everything but the colours: two designs with the same key share the same geometry. */
+const shapeKey = (design: Design) => {
+  const { body_color, text_color, ...rest } = design.params as Record<string, unknown>;
+  void body_color; void text_color;
+  return JSON.stringify([design.recipe, rest]);
+};
 const MOCK_MS = 2500;
 
 /** Readable key numbers for the spec card. */
 function specRows(design: Design): [string, string][] {
+  const { text, text_height_mm } = decorOf(design);
+  const extra: [string, string][] = text ? [["Text", `${text}${text_height_mm ? ` · ${text_height_mm} mm` : ""}, raised 1 mm`]] : [];
+  return [...shapeRows(design), ...extra];
+}
+
+function shapeRows(design: Design): [string, string][] {
   if (design.recipe === "custom_part") {
     const { outline_mm, holes, thickness_mm } = design.params;
     const w = Math.max(...outline_mm.map(p => p[0])), h = Math.max(...outline_mm.map(p => p[1]));
     return [["Size", `${Math.round(w * 10) / 10} × ${Math.round(h * 10) / 10} mm`], ["Thickness", `${thickness_mm} mm`],
       ["Holes", holes.length ? holes.map(x => `⌀${x.diameter_mm} mm`).join(", ") : "none"]];
   }
-  return Object.entries(design.params).map(([k, v]) => {
+  return Object.entries(design.params).filter(([k]) => !DECOR.has(k)).map(([k, v]) => {
     const name = k.replace(/_mm$|_deg$/, "").replaceAll("_", " ");
     const value = typeof v === "boolean" ? (v ? "yes" : "no") : `${v}${k.endsWith("_mm") ? " mm" : k.endsWith("_deg") ? "°" : ""}`;
     return [name[0].toUpperCase() + name.slice(1), value];
   });
 }
+
+const DECOR = new Set(["text", "text_height_mm", "body_color", "text_color"]);
 
 /** The instructions the live build follows, in plain words. */
 function buildSteps(design: Design) {
@@ -42,6 +57,7 @@ function buildSteps(design: Design) {
     `Sketch a ${plan.outline.length}-point outline`,
     `Extrude it ${plan.thickness_mm} mm`,
     plan.holes.length ? `Cut ${plan.holes.length} through hole${plan.holes.length === 1 ? "" : "s"}` : null,
+    decorOf(design).text ? `Raise "${decorOf(design).text}" 1 mm on the top face` : null,
     "Check the solid's volume against the design",
   ].filter(Boolean) as string[];
 }
@@ -52,6 +68,7 @@ const quick: { label: string; body: Record<string, unknown> }[] = [
   { label: "Angle 60°", body: { type: "revise_design", args: { viewing_angle_deg: 60 } } },
   { label: "Angle 70°", body: { type: "revise_design", args: { viewing_angle_deg: 70 } } },
   { label: "Keychain tag", body: { text: "Make an X26 keychain tag" } },
+  { label: "Add TERMINAL X26", body: { type: "revise_design", args: { text: "TERMINAL X26", change_summary: "Put TERMINAL X26 on it." } } },
   { label: "Approve", body: { type: "approve_design", args: {} } },
   { label: "3D print 1", body: { type: "fabricate", args: { route: "3d_print", quantity: 1, material: "PETG" } } },
   { label: "Manufacturing quote", body: { type: "fabricate", args: { route: "manufacture" } } },
@@ -70,6 +87,7 @@ export default function Studio() {
   const engine = useRef<Promise<SolidApi> | null>(null);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const designRef = useRef<{ design: Design; revision: number } | null>(null);
+  const builtRef = useRef<{ design: Design; result: BuildResult } | null>(null);
   const chatEnd = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
   const [caption, setCaption] = useState("Starting the CAD engine…");
@@ -113,7 +131,21 @@ export default function Studio() {
         const api = await engine.current!;
         const next = normalize(raw);
         const plan = profileFor(next);
+        const decor = decorOf(next);
+        const previous = builtRef.current;
         designRef.current = { design: next, revision: rev };
+        if (previous && shapeKey(previous.design) === shapeKey(next)) {
+          // Only the colours changed: recolour the bodies already in the CAD view instead of rebuilding.
+          setStage("Live build"); setCaption("Recolouring the preview");
+          await applyColors(api, plan.title, decor);
+          builtRef.current = { design: next, result: previous.result };
+          setResult(previous.result); setCaption(`${designTitle(next)} is recoloured.`);
+          const report = await fetch(`${apiBase}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
+            body: JSON.stringify({ revision: rev, design: next, ...previous.result }) });
+          if (!report.ok) setError((await report.json()).error ?? "Studio could not save the build.");
+          return;
+        }
+        builtRef.current = null;
         setResult(null); setBuilding(true);
         setStage("Specs"); setCaption("Breaking the idea into a spec");
         await new Promise(r => setTimeout(r, 900));
@@ -123,7 +155,9 @@ export default function Studio() {
         const built = await playProfile(api, plan, setCaption, {
           holeCaption: next.recipe === "lanyard_badge" ? "Cutting the lanyard hole"
             : next.recipe === "phone_stand" ? "Cutting the lanyard and cable channels" : undefined,
+          styling: { ...decor, placement: decor.text ? placeText(plan, decor.text, decor.text_height_mm) : undefined },
         });
+        builtRef.current = { design: next, result: built };
         setResult(built); setCaption(`${designTitle(next)} is built and checked.`);
         const report = await fetch(`${apiBase}/api/build-result`, { method: "POST", headers: { "content-type": "application/json" },
           body: JSON.stringify({ revision: rev, design: next, ...built }) });
@@ -296,6 +330,19 @@ export default function Studio() {
   );
 }
 
+/** Preview colours. They pick the filament; the STL itself carries no colour. */
+function Swatches({ design }: { design: Design }) {
+  const { text, body_color, text_color } = decorOf(design);
+  const items = [["Body", body_color], ...(text ? [["Text", text_color]] : [])].filter(([, c]) => c) as [string, string][];
+  if (!items.length) return null;
+  return (
+    <div className={styles.swatches} aria-label="Preview colours">
+      {items.map(([k, c]) => <span key={k}><i style={{ background: c }} />{k} {c}</span>)}
+      <small>Colour is for the preview and picks the filament. The STL has no colour.</small>
+    </div>
+  );
+}
+
 function Card({ card, onSend, busy }: { card: ChatCard; onSend: (body: Record<string, unknown>) => void; busy: boolean }) {
   if (card.kind === "design") {
     const d = card.design;
@@ -303,6 +350,7 @@ function Card({ card, onSend, busy }: { card: ChatCard; onSend: (body: Record<st
       <div className={`${styles.card} ${styles.spec}`}>
         <div className={styles.cardHead}><strong>{designTitle(d)}</strong><span className={styles.badge}>Rev {card.revision}</span></div>
         <dl className={styles.rows}>{specRows(d).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+        <Swatches design={d} />
         <ol className={styles.steps}>{buildSteps(d).map(s => <li key={s}>{s}</li>)}</ol>
         <MockDesign plan={profileFor(d)} leaving={false} inline />
       </div>

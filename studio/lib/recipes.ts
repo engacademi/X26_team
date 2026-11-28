@@ -1,4 +1,112 @@
-import { validateProfile, type Hole, type Point, type Profile } from "./profile";
+import { inside, validateProfile, type Hole, type Point, type Profile } from "./profile";
+
+/** Lettering and preview colours shared by every recipe; kept in params so revisions carry them. */
+export type Decor = { text?: string; text_height_mm?: number; body_color?: string; text_color?: string };
+
+/** Named colours for voice. Terminal black and red are sampled from the Terminal logo. */
+export const COLORS: Record<string, string> = {
+  "terminal black": "#0B0B0D", "terminal red": "#E5243B", "vision blue": "#3D5EEB",
+  black: "#111111", white: "#F4F4F2", red: "#D7263D", blue: "#2F6FEB", green: "#2EA043", yellow: "#F2C230",
+  orange: "#F2853A", purple: "#8B4FD8", grey: "#8A8F98", gray: "#8A8F98",
+};
+export const TEXT_MAX_CHARS = 24;
+
+/** "Red", "terminal red", "#e5243b" or "e5243b" → "#E5243B". Throws a sentence the agent can act on. */
+export function parseColor(value: unknown): string {
+  const raw = String(value ?? "").trim().toLowerCase().replace(/^the\s+/, "").replace(/\s+/g, " ");
+  if (COLORS[raw]) return COLORS[raw];
+  const hex = raw.match(/^#?([0-9a-f]{6}|[0-9a-f]{3})$/)?.[1];
+  if (hex) return `#${(hex.length === 3 ? [...hex].map(c => c + c).join("") : hex).toUpperCase()}`;
+  throw Error(`"${String(value)}" is not a colour Vision knows. Use a name like black, white, red, blue, green, yellow, orange, purple, grey, terminal black, terminal red, or a hex code like #3D5EEB.`);
+}
+
+const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
+
+/** Cleans text and colours. Terminal lettering defaults to the Terminal style: black body, red text. */
+export function normalizeDecor(p: Record<string, unknown>): Decor {
+  const decor: Decor = {};
+  if (!blank(p.text) && !/^(none|remove|no text)$/i.test(String(p.text).trim())) {
+    const text = String(p.text).trim().replace(/\s+/g, " ");
+    if (text.length > TEXT_MAX_CHARS) throw Error(`The text is ${text.length} characters; keep it to ${TEXT_MAX_CHARS} or fewer.`);
+    if (!/^[\x20-\x7E]+$/.test(text)) throw Error("Use plain letters, numbers and punctuation for the text.");
+    decor.text = text;
+    const h = Number(p.text_height_mm);
+    if (!blank(p.text_height_mm) && Number.isFinite(h)) decor.text_height_mm = Math.min(20, Math.max(3, h));
+  }
+  if (!blank(p.body_color)) decor.body_color = parseColor(p.body_color);
+  if (!blank(p.text_color)) decor.text_color = parseColor(p.text_color);
+  if (decor.text && /terminal/i.test(decor.text)) {
+    decor.body_color ??= COLORS["terminal black"];
+    decor.text_color ??= COLORS["terminal red"];
+  }
+  return decor;
+}
+
+export const decorOf = (design: Design): Decor => {
+  const { text, text_height_mm, body_color, text_color } = design.params as Decor;
+  return Object.fromEntries(Object.entries({ text, text_height_mm, body_color, text_color }).filter(([, v]) => v !== undefined));
+};
+
+export type TextPlacement = { at: Point; height: number; angle: number; center: Point; box: [number, number] };
+const CHAR_W = 0.7; // glyph advance per mm of text height, a little generous for capitals
+const MARGIN = 1.5;
+
+function segmentsCross(a: Point, b: Point, c: Point, d: Point) {
+  const cr = (p: Point, q: Point, r: Point) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  return cr(a, b, c) * cr(a, b, d) < 0 && cr(c, d, a) * cr(c, d, b) < 0;
+}
+
+function boxFits(plan: Profile, [cx, cy]: Point, w: number, h: number) {
+  const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - h / 2, y1 = cy + h / 2;
+  const corners: Point[] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  if (!corners.every(c => inside(c, plan.outline))) return false;
+  if (plan.outline.some(([x, y]) => x > x0 && x < x1 && y > y0 && y < y1)) return false;
+  for (let i = 0; i < plan.outline.length; i++) {
+    const a = plan.outline[i], b = plan.outline[(i + 1) % plan.outline.length];
+    for (let k = 0; k < 4; k++) if (segmentsCross(a, b, corners[k], corners[(k + 1) % 4])) return false;
+  }
+  return plan.holes.every(hole => {
+    const dx = Math.max(x0 - hole.x_mm, 0, hole.x_mm - x1), dy = Math.max(y0 - hole.y_mm, 0, hole.y_mm - y1);
+    return Math.hypot(dx, dy) >= hole.diameter_mm / 2;
+  });
+}
+
+function bestSpot(plan: Profile, w: number, h: number): Point | null {
+  const xs = plan.outline.map(p => p[0]), ys = plan.outline.map(p => p[1]);
+  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const step = Math.max(0.5, Math.max(maxX - minX, maxY - minY) / 80);
+  const mid: Point = [(minX + maxX) / 2, (minY + maxY) / 2];
+  let best: Point | null = null, bestD = Infinity;
+  for (let x = minX + w / 2; x <= maxX - w / 2 + 1e-9; x += step)
+    for (let y = minY + h / 2; y <= maxY - h / 2 + 1e-9; y += step) {
+      const d = Math.hypot(x - mid[0], (y - mid[1]) * 0.8);
+      if (d < bestD && boxFits(plan, [x, y], w, h)) { best = [round(x), round(y)]; bestD = d; }
+    }
+  return best;
+}
+
+/**
+ * Where lettering goes on the top face: the biggest text that fits inside the outline and clear of
+ * holes, centred as near the middle as it can be. Horizontal unless upright text is much larger.
+ */
+export function placeText(plan: Profile, text: string, requested?: number): TextPlacement {
+  const n = Math.max(1, text.length);
+  const fit = (angle: number) => {
+    for (let h = Math.min(requested ?? 12, 20); h >= 3; h -= 0.5) {
+      const along = n * CHAR_W * h + 2 * MARGIN, across = h * 1.2 + 2 * MARGIN;
+      const spot = angle === 0 ? bestSpot(plan, along, across) : bestSpot(plan, across, along);
+      if (spot) return { h, spot, box: (angle === 0 ? [along, across] : [across, along]) as [number, number] };
+    }
+    return null;
+  };
+  const flat = fit(0), upright = fit(90);
+  const pick = flat && (!upright || upright.h < flat.h * 1.5) ? { ...flat, angle: 0 } : upright ? { ...upright, angle: 90 } : null;
+  if (!pick) throw Error(`"${text}" does not fit on this part; use shorter text or make the part bigger.`);
+  // sketch.text anchors on the baseline, so drop the baseline below the centre by about half the cap height.
+  const lift = 0.36 * pick.h, rad = (pick.angle * Math.PI) / 180;
+  const at: Point = [round(pick.spot[0] + lift * Math.sin(rad)), round(pick.spot[1] - lift * Math.cos(rad))];
+  return { at, height: pick.h, angle: pick.angle, center: pick.spot, box: pick.box };
+}
 
 export type BadgeParams = { badge_width_mm: number; badge_height_mm: number; thickness_mm: number };
 export type StandParams = {
@@ -14,9 +122,9 @@ export type CustomParams = {
   thickness_mm: number;
 };
 export type Design =
-  | { recipe: "lanyard_badge"; params: BadgeParams }
-  | { recipe: "phone_stand"; params: StandParams }
-  | { recipe: "custom_part"; params: CustomParams };
+  | { recipe: "lanyard_badge"; params: BadgeParams & Decor }
+  | { recipe: "phone_stand"; params: StandParams & Decor }
+  | { recipe: "custom_part"; params: CustomParams & Decor };
 
 export const badgeDefaults: BadgeParams = { badge_width_mm: 54, badge_height_mm: 86, thickness_mm: 3 };
 export const standDefaults: StandParams = {
@@ -28,6 +136,14 @@ const clamp = (v: unknown, lo: number, hi: number, fallback: number) =>
 
 /** Fills defaults and clamps every value to its printable range. */
 export function normalize(design: { recipe: string; params?: Record<string, unknown> }): Design {
+  const base = normalizeShape(design);
+  const decor = normalizeDecor(design.params ?? {});
+  const result = { ...base, params: { ...base.params, ...decor } } as Design;
+  if (decor.text) placeText(profileFor(result), decor.text, decor.text_height_mm);
+  return result;
+}
+
+function normalizeShape(design: { recipe: string; params?: Record<string, unknown> }): Design {
   const p = design.params ?? {};
   if (design.recipe === "lanyard_badge") return { recipe: "lanyard_badge", params: {
     badge_width_mm: clamp(p.badge_width_mm, 40, 80, badgeDefaults.badge_width_mm),
