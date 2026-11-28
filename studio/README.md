@@ -14,6 +14,19 @@ Open http://localhost:3100. Without the Fik API, use "Controls without voice" in
 
 To connect Model A's API, set `NEXT_PUBLIC_FIK_API` (for example `http://localhost:8000`). The page then listens on `GET /api/events` and reports each finished build to `POST /api/build-result`.
 
+## API for the VoiceOS integration
+
+`studio/app/api/` holds the Fik API in the same app, so `NEXT_PUBLIC_FIK_API` is just this server's own URL. Copy `.env.example` to `.env.local` and set `FIK_DEV_TOKEN`.
+
+| Route | Purpose |
+| --- | --- |
+| `POST /api/commands` | `{ type, args }` from the VoiceOS tools (`design_object`, `revise_design`, `approve_design`, `fabricate`, `get_status`). Needs `Authorization: Bearer $FIK_DEV_TOKEN`. Design commands wait up to `FIK_BUILD_WAIT_MS` for the page to build. |
+| `GET /api/session` | Current snapshot |
+| `GET /api/events` | Server-sent events for this page |
+| `POST /api/build-result` | The page reports each build |
+
+The session lives in memory and resets when the dev server restarts. `node tests/api-e2e.mjs http://localhost:3200` runs the whole voice flow through the API against the real page (start the dev server with `FIK_DEV_TOKEN=test NEXT_PUBLIC_FIK_API=http://localhost:3200 FIK_ORDER_STEP_MS=1500`).
+
 ## Events the page accepts
 
 ```json

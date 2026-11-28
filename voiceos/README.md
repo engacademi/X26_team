@@ -1,0 +1,48 @@
+# Fik for VoiceOS
+
+A VoiceOS Agent Mode integration (`local-mcp`, run with Bun). Each tool forwards to Fik Studio's API, so Fik Studio must be running.
+
+| Tool | Card before it runs | What it does |
+| --- | --- | --- |
+| `design_object` | Yes | Starts a lanyard badge or phone stand and waits up to 22 s for Studio to build and check it |
+| `revise_design` | Yes, with the angle as an A/B select and a cable-channel toggle | Changes the design and rebuilds it |
+| `approve_design` | Yes | Freezes the revision; the page exports the STL |
+| `fabricate` | Yes, with editable route, quantity, material and address | `3d_print`: simulated quote and order with a shipping timeline. `manufacture`: a request-for-quote email for VoiceOS to send |
+| `get_status` | No | Current stage, revision and order |
+
+## Set up
+
+1. Start Fik Studio with a dev token:
+
+   ```sh
+   cd studio
+   cp .env.example .env.local   # set FIK_DEV_TOKEN to any secret, NEXT_PUBLIC_FIK_API to http://localhost:3100
+   npm run setup:solidcraft
+   npm run dev -- -p 3100
+   ```
+
+   Open http://localhost:3100 and keep it on screen. Tools wait for this page to build each design.
+
+2. Install the integration's dependencies and check it:
+
+   ```sh
+   cd voiceos
+   bun install
+   FIK_DEV_TOKEN=<your token> bun verify.ts
+   ```
+
+3. In VoiceOS, open **Settings → Agent Mode → Integrations → Install from folder** and choose this `voiceos/` folder. When asked, paste the same dev token into **Fik dev token**. Leave **Fik Studio URL** as `http://localhost:3100` unless Studio runs elsewhere.
+
+4. After editing `server.ts` or the manifest, press **Reload** on the integration.
+
+## Things to say
+
+- "We're hosting the X26 hackathon. Make us a lanyard badge."
+- "Yeah, turn it into a phone stand. My phone is 9 millimeters thick in its case."
+- "Make it 70 degrees."
+- "Looks good, approve it."
+- "3D print two in PETG and ship them to the venue." or "Get a quote to manufacture 500 and email it to the manufacturer."
+
+The 3D print service is simulated and charges nothing; the tool result and card say so. For the manufacture route, Fik drafts the email and VoiceOS sends it with your own email integration; attach the STL from the Download link in Studio.
+
+The VoiceOS integration SDK is not published to npm during the developer preview, so `verify.ts` here is a local equivalent of the SDK's smoke test: manifest checks, the MCP handshake, tool and argument parity with the manifest, and a `get_status` preview call.

@@ -1,0 +1,142 @@
+/** Fik: a VoiceOS integration server (standard MCP over stdio). Forwards each tool to Fik Studio's API. */
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
+
+// VoiceOS glance helper, inlined as the integration SDK does.
+function glanceResult(blocks: Array<Record<string, unknown> & { type: string }>) {
+  if (blocks.length === 0 || blocks.length > 3) throw new Error("glanceResult: pass 1-3 blocks");
+  return { _voiceos_glance: { blocks } };
+}
+const jsonResult = (payload: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(payload) }] });
+
+const API = (process.env.FIK_API_URL || "http://localhost:3100").replace(/\/+$/, "");
+
+type Json = Record<string, any>;
+async function command(type: string, args: Json = {}): Promise<Json> {
+  let response: Response;
+  try {
+    response = await fetch(`${API}/api/commands`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.FIK_DEV_TOKEN ?? ""}` },
+      body: JSON.stringify({ type, args }),
+      signal: AbortSignal.timeout(27_000),
+    });
+  } catch {
+    throw new Error(`Fik Studio is not reachable at ${API}. Start it with npm run dev in studio/.`);
+  }
+  const body = (await response.json().catch(() => ({}))) as Json;
+  if (!response.ok) throw new Error(body.error || `Fik returned HTTP ${response.status}.`);
+  return body;
+}
+
+/** keyValue caps: label 1-32, value 1-64 characters. */
+const cap = (pairs: [string, string][]) => pairs.slice(0, 5).map(([k, v]) => [k.slice(0, 32), (v || "-").slice(0, 64)] as [string, string]);
+const label = (recipe?: string) => (recipe === "phone_stand" ? "Lanyard phone stand" : "X26 lanyard badge");
+const pretty = (key: string, value: unknown) => {
+  const name = key.replace(/_(mm|deg)$/, "").replaceAll("_", " ");
+  const unit = key.endsWith("_mm") ? " mm" : key.endsWith("_deg") ? "°" : "";
+  return [name[0].toUpperCase() + name.slice(1), `${value}${unit}`] as [string, string];
+};
+
+function designCard(result: Json) {
+  const params = Object.entries(result.design?.params ?? {}).slice(0, 4).map(([k, v]) => pretty(k, v));
+  const status = result.status === "built" ? `Built · rev ${result.revision}` : result.status === "still_building" ? "Building…" : "Waiting for Studio";
+  const blocks: Array<Record<string, unknown> & { type: string }> = [
+    { type: "header", icon: "sparkle", title: label(result.design?.recipe), trailing: status },
+    { type: "keyValue", pairs: cap(params) },
+  ];
+  if (result.volume_mm3) blocks.push({ type: "badges", items: [{ text: `${(result.volume_mm3 / 1000).toFixed(1)} cm³ checked`, tone: "good" }] });
+  return blocks;
+}
+
+const num = (d: string) => z.coerce.number().optional().describe(d);
+const designShape = {
+  recipe: z.enum(["lanyard_badge", "phone_stand"]).describe("lanyard_badge for a badge or tag on a lanyard; phone_stand for a stand that holds a phone (it keeps a lanyard channel)."),
+  badge_width_mm: num("Badge width in mm, 40 to 80 (default 54). lanyard_badge only."),
+  badge_height_mm: num("Badge height in mm, 60 to 110 (default 86). lanyard_badge only."),
+  thickness_mm: num("Badge thickness in mm, 2 to 5 (default 3). lanyard_badge only."),
+  device_thickness_mm: num("Phone thickness in its case, in mm, 6 to 16 (default 9). phone_stand only."),
+  viewing_angle_deg: num("Back support angle from horizontal in degrees, 55 to 75 (default 65). phone_stand only."),
+  stand_width_mm: num("Stand width in mm, 40 to 120 (defaults to the badge width). phone_stand only."),
+  cable_channel: z.preprocess(v => (v === "true" ? true : v === "false" ? false : v), z.boolean().optional())
+    .describe("Charging-cable channel through the base (default true). phone_stand only."),
+};
+
+const manifest = JSON.parse(await Bun.file(new URL("./voiceos.integration.json", import.meta.url)).text());
+const describe = (name: string) => manifest.tools.find((t: Json) => t.name === name)?.description ?? name;
+
+const server = new McpServer({ name: "fik", version: manifest.version });
+
+server.registerTool("design_object", {
+  title: "Design in Fik",
+  description: describe("design_object"),
+  inputSchema: { brief: z.string().describe("The user's description of what they want, in their words."), ...designShape },
+}, async args => {
+  const result = await command("design_object", args);
+  return jsonResult({ ...result, ...glanceResult(designCard(result)) });
+});
+
+server.registerTool("revise_design", {
+  title: "Revise the design",
+  description: describe("revise_design"),
+  inputSchema: { change_summary: z.string().describe("One short sentence describing the change, shown to the user."), ...designShape, recipe: designShape.recipe.optional() },
+}, async args => {
+  const result = await command("revise_design", args);
+  return jsonResult({ ...result, ...glanceResult(designCard(result)) });
+});
+
+server.registerTool("approve_design", {
+  title: "Approve and export",
+  description: describe("approve_design"),
+  inputSchema: {},
+}, async () => {
+  const result = await command("approve_design");
+  return jsonResult({ ...result, ...glanceResult([
+    { type: "header", icon: "check", title: "Design approved", trailing: `Rev ${result.revision}` },
+    { type: "keyValue", pairs: cap([["STL", result.stl_file], ["Volume", `${(result.volume_mm3 / 1000).toFixed(1)} cm³`]]) },
+  ]) });
+});
+
+server.registerTool("fabricate", {
+  title: "Make it",
+  description: describe("fabricate"),
+  inputSchema: {
+    route: z.enum(["3d_print", "manufacture"]).describe("3d_print for a 3D print order shipped home; manufacture for a request for quote to a manufacturer."),
+    quantity: num("How many to make (default 1)."),
+    material: z.enum(["PLA", "PETG", "Resin"]).optional().describe("Print material (default PLA)."),
+    ship_to: z.string().optional().describe("Shipping address or name for delivery."),
+    to: z.string().optional().describe("Manufacturer email address, for route manufacture."),
+  },
+}, async args => {
+  const result = await command("fabricate", args);
+  if (result.route === "manufacture")
+    return jsonResult({ ...result, ...glanceResult([
+      { type: "header", icon: "mail", title: "Request for quote", trailing: "Draft ready" },
+      { type: "keyValue", pairs: cap([["To", result.rfq.to || "(add a recipient)"], ["Subject", result.rfq.subject], ["Attach", result.rfq.attachment]]) },
+    ]) });
+  const o = result.order;
+  return jsonResult({ ...result, ...glanceResult([
+    { type: "header", icon: "home", title: "3D print order", trailing: o.id },
+    { type: "keyValue", pairs: cap([["Price", `$${o.price_usd.toFixed(2)}`], ["Material", `${o.material} × ${o.quantity}`], ["Arrives", `${o.lead_time_days} business days`], ["Ship to", o.ship_to]]) },
+    { type: "badges", items: [{ text: "Simulated print service" }] },
+  ]) });
+});
+
+server.registerTool("get_status", {
+  title: "Fik status",
+  description: describe("get_status"),
+  inputSchema: {},
+}, async () => {
+  const s = await command("get_status");
+  const pairs: [string, string][] = [["Stage", s.stage], ["Revision", String(s.revision)]];
+  if (s.order) pairs.push(["Order", `${s.order.id} · ${s.order.status}`]);
+  if (s.rfq) pairs.push(["Quote request", s.rfq.subject]);
+  pairs.push(["Studio", s.studio_connected ? "Open" : "Not open"]);
+  return jsonResult({ ...s, ...glanceResult([
+    { type: "header", icon: "list", title: s.design ? label(s.design.recipe) : "Fik", trailing: s.stage },
+    { type: "keyValue", pairs: cap(pairs) },
+  ]) });
+});
+
+await server.connect(new StdioServerTransport());

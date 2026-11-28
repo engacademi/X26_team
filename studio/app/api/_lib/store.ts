@@ -1,0 +1,238 @@
+// In-memory Fik session for the local demo. Lives on globalThis so it survives hot reloads.
+import { badgeDefaults, normalize, type Design } from "@/lib/recipes";
+
+export type FikEvent =
+  | { type: "design.requested" | "design.revised"; revision: number; design: Design }
+  | { type: "design.approved"; revision: number }
+  | { type: "order.status"; status: string; order_id?: string };
+
+export type Build = {
+  revision: number;
+  design?: Design;
+  volume_mm3?: number;
+  expected_volume_mm3?: number;
+  bbox?: { min: number[]; max: number[] };
+  error?: string;
+};
+
+export type Order = {
+  id: string;
+  route: "3d_print";
+  material: string;
+  quantity: number;
+  ship_to: string;
+  price_usd: number;
+  lead_time_days: number;
+  simulated: true;
+  status: string;
+  history: { status: string; at: string }[];
+};
+
+export type Rfq = { to: string; subject: string; body: string; attachment: string };
+
+type Session = {
+  revision: number;
+  stage: "idle" | "designing" | "designed" | "approved" | "ordered" | "rfq_drafted";
+  design: Design | null;
+  brief: string;
+  build: Build | null;
+  approved: { revision: number; stl_file: string } | null;
+  order: Order | null;
+  rfq: Rfq | null;
+  subscribers: Set<(event: FikEvent) => void>;
+  /** Last time a Studio page was connected, and the last design revision a page received. */
+  lastSeen: number;
+  deliveredRevision: number;
+  waiters: Map<number, (build: Build) => void>;
+  timers: ReturnType<typeof setTimeout>[];
+};
+
+const g = globalThis as typeof globalThis & { __fikSession?: Session };
+export const session: Session = (g.__fikSession ??= {
+  revision: 0, stage: "idle", design: null, brief: "", build: null, approved: null, order: null, rfq: null,
+  subscribers: new Set(), lastSeen: 0, deliveredRevision: 0, waiters: new Map(), timers: [],
+});
+
+export function emit(event: FikEvent) {
+  for (const send of session.subscribers) send(event);
+  if (session.subscribers.size) {
+    session.lastSeen = Date.now();
+    if (event.type === "design.requested" || event.type === "design.revised") session.deliveredRevision = event.revision;
+  }
+}
+
+/** The page reconnects its event stream on every design change, so a brief gap still counts as open. */
+export const studioOpen = () => session.subscribers.size > 0 || Date.now() - session.lastSeen < 10000;
+
+export function snapshot() {
+  const { revision, stage, design, brief, build, approved, order, rfq } = session;
+  return { revision, stage, design, brief, build, approved, order, rfq, studio_connected: studioOpen() };
+}
+
+export const stlName = (design: Design) =>
+  `${design.recipe === "lanyard_badge" ? "X26-lanyard-badge" : "X26-lanyard-stand"}.stl`;
+
+/** Waits for the open Studio page to report the build for this revision. */
+function waitForBuild(revision: number, ms: number): Promise<Build | null> {
+  return new Promise(resolve => {
+    const timer = setTimeout(() => { session.waiters.delete(revision); resolve(null); }, ms);
+    session.waiters.set(revision, build => { clearTimeout(timer); resolve(build); });
+  });
+}
+
+export function recordBuild(build: Build) {
+  if (build.revision > session.revision && build.design) {
+    // A build started from the page's own buttons moves the session forward too.
+    session.revision = build.revision;
+    session.design = normalize(build.design);
+  }
+  if (build.revision === session.revision) {
+    session.build = build;
+    session.stage = build.error ? "idle" : "designed";
+  }
+  session.waiters.get(build.revision)?.(build);
+  session.waiters.delete(build.revision);
+}
+
+const BUILD_WAIT_MS = Number(process.env.FIK_BUILD_WAIT_MS ?? 22000);
+
+export class CommandError extends Error {
+  constructor(message: string, readonly status = 400) { super(message); }
+}
+
+type Args = Record<string, unknown>;
+const RECIPE_PARAMS = {
+  lanyard_badge: ["badge_width_mm", "badge_height_mm", "thickness_mm"],
+  phone_stand: ["device_thickness_mm", "viewing_angle_deg", "stand_width_mm", "cable_channel"],
+} as const;
+
+function pickParams(recipe: keyof typeof RECIPE_PARAMS, args: Args) {
+  const params: Record<string, unknown> = {};
+  for (const key of RECIPE_PARAMS[recipe]) {
+    const value = args[key];
+    if (value === undefined || value === null || value === "") continue;
+    if (key === "cable_channel") params[key] = value === true || value === "true";
+    else if (Number.isFinite(Number(value))) params[key] = Number(value);
+  }
+  return params;
+}
+
+const suggestion = (design: Design) => design.recipe === "lanyard_badge"
+  ? "Offer to turn this badge into a phone stand: angle the back, add a lip and slot for the phone, and run a charging-cable channel, keeping the lanyard channel. Ask for the phone's thickness in its case."
+  : "Offer an A/B choice, for example a 60 or 70 degree viewing angle, or with or without the cable channel. When the user is happy, call approve_design.";
+
+async function startDesign(type: "design.requested" | "design.revised", design: Design) {
+  session.revision += 1;
+  session.design = design;
+  session.stage = "designing";
+  session.build = null;
+  session.approved = null;
+  session.order = null;
+  session.rfq = null;
+  const revision = session.revision;
+  const studio = studioOpen();
+  emit({ type, revision, design });
+  if (!studio)
+    return { revision, design, status: "waiting_for_studio",
+      message: "Fik Studio is not open. Ask the user to open it; it will build this design as soon as it connects." };
+  const build = await waitForBuild(revision, BUILD_WAIT_MS);
+  if (!build) return { revision, design, status: "still_building", message: "Still building. Tell the user to watch the screen." };
+  if (build.error) throw new CommandError(`The CAD build failed: ${build.error}`, 422);
+  return {
+    revision, design, status: "built",
+    volume_mm3: Math.round(build.volume_mm3 ?? 0),
+    check: "One solid; measured volume matches the design.",
+    next: suggestion(design),
+  };
+}
+
+const MATERIALS: Record<string, number> = { pla: 0.12, petg: 0.15, resin: 0.3 }; // USD per cm³
+
+export async function runCommand(type: string, args: Args) {
+  switch (type) {
+    case "design_object": {
+      const recipe = (args.recipe as string) || "lanyard_badge";
+      if (recipe !== "lanyard_badge" && recipe !== "phone_stand")
+        throw new CommandError(`Fik can make a lanyard_badge or a phone_stand, not "${recipe}".`);
+      session.brief = typeof args.brief === "string" ? args.brief : "";
+      return startDesign("design.requested", normalize({ recipe, params: pickParams(recipe, args) }));
+    }
+    case "revise_design": {
+      const current = session.design;
+      const recipe = (args.recipe as string) || current?.recipe || "lanyard_badge";
+      if (recipe !== "lanyard_badge" && recipe !== "phone_stand")
+        throw new CommandError(`Fik can make a lanyard_badge or a phone_stand, not "${recipe}".`);
+      const base: Record<string, unknown> = current?.recipe === recipe ? { ...current.params } : {};
+      if (recipe === "phone_stand" && current?.recipe === "lanyard_badge")
+        base.stand_width_mm = current.params.badge_width_mm ?? badgeDefaults.badge_width_mm;
+      return startDesign("design.revised", normalize({ recipe, params: { ...base, ...pickParams(recipe, args) } }));
+    }
+    case "approve_design": {
+      const { design, build } = session;
+      if (!design || !build || build.error || build.revision !== session.revision)
+        throw new CommandError("There is no finished design to approve yet. Design something first.", 409);
+      session.approved = { revision: session.revision, stl_file: stlName(design) };
+      session.stage = "approved";
+      emit({ type: "design.approved", revision: session.revision });
+      return { revision: session.revision, stl_file: session.approved.stl_file, volume_mm3: Math.round(build.volume_mm3 ?? 0),
+        next: "Ask whether to 3D print it or have it fully manufactured, then call fabricate." };
+    }
+    case "fabricate": {
+      const { approved, build, design } = session;
+      if (!approved || !build || !design)
+        throw new CommandError("Approve the design before sending it to be made.", 409);
+      const quantity = Math.max(1, Math.min(500, Math.round(Number(args.quantity) || 1)));
+      const material = String(args.material || "PLA");
+      if (args.route === "manufacture") {
+        const to = String(args.to || process.env.FIK_MANUFACTURER_EMAIL || "");
+        const name = design.recipe === "lanyard_badge" ? "X26 lanyard badge" : "X26 lanyard phone stand";
+        session.rfq = {
+          to,
+          subject: `Request for quote: ${name}, quantity ${quantity}`,
+          body: [
+            "Hello,",
+            "",
+            `We would like a quote to manufacture ${quantity} × ${name} in ${material}.`,
+            `Revision ${approved.revision}; part volume ${(Math.round(build.volume_mm3 ?? 0) / 1000).toFixed(1)} cm³.`,
+            `Parameters: ${Object.entries(design.params).map(([k, v]) => `${k} ${v}`).join(", ")}.`,
+            `The STL is attached (${approved.stl_file}).`,
+            args.ship_to ? `Ship to: ${args.ship_to}.` : "",
+            "",
+            "Please include unit price, tooling cost, lead time and shipping.",
+            "",
+            "Thanks,",
+            "The Fik team (X26 hackathon)",
+          ].filter((line, i, all) => line !== "" || all[i - 1] !== "").join("\n"),
+          attachment: approved.stl_file,
+        };
+        session.stage = "rfq_drafted";
+        emit({ type: "order.status", status: "Request for quote drafted for the manufacturer" });
+        return { route: "manufacture", rfq: session.rfq,
+          next: "Send this email with your email integration, attaching the STL from the user's Downloads folder." };
+      }
+      const rate = MATERIALS[material.toLowerCase()] ?? MATERIALS.pla;
+      const cm3 = (build.volume_mm3 ?? 0) / 1000;
+      const price = Math.round((6 + cm3 * rate * quantity + 7.5) * 100) / 100;
+      const id = `FIK-${String(Date.now()).slice(-5)}`;
+      const ship_to = String(args.ship_to || "the address on file");
+      session.order = { id, route: "3d_print", material, quantity, ship_to, price_usd: price, lead_time_days: 3,
+        simulated: true, status: "Accepted", history: [] };
+      session.stage = "ordered";
+      for (const t of session.timers) clearTimeout(t);
+      const step = Number(process.env.FIK_ORDER_STEP_MS ?? 8000);
+      const timeline = ["Accepted by the print service", "Printing", "Shipped", "Delivered"];
+      session.timers = timeline.map((status, i) => setTimeout(() => {
+        if (session.order?.id !== id) return;
+        session.order.status = status;
+        session.order.history.push({ status, at: new Date().toISOString() });
+        emit({ type: "order.status", status: `${status} · order ${id}`, order_id: id });
+      }, i * step));
+      return { route: "3d_print", order: { id, material, quantity, ship_to, price_usd: price, lead_time_days: 3 },
+        simulated: true, note: "Simulated print service for the demo; no money is charged." };
+    }
+    case "get_status":
+      return snapshot();
+    default:
+      throw new CommandError(`Unknown command "${type}".`);
+  }
+}
