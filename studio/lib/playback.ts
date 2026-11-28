@@ -11,8 +11,8 @@ export type Inspection = {
 };
 export type BuildResult = { volume_mm3: number; expected_volume_mm3: number; bbox?: { min: number[]; max: number[] } };
 
-/** Frames the whole model so every build step stays in view. */
-const fit = (api: SolidApi) => api.request("ui.camera", { fit: true }).catch(() => {});
+/** Isometric view, framed on the whole model, so every build step stays in view. */
+const fit = (api: SolidApi) => api.request("ui.camera", { yaw: -Math.PI / 4, pitch: 0.61548, roll: 0, fit: true }).catch(() => {});
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 /** Waits for the embedded SolidCraft editor to expose its automation API. */
@@ -72,6 +72,32 @@ export async function playProfile(api: SolidApi, plan: Profile, onStep: (caption
   return { volume_mm3: body.volume_mm3, expected_volume_mm3: expected, bbox: body.bbox } satisfies BuildResult;
 }
 
-/** Asks SolidCraft to write an STL; the editor delivers it as a browser download. */
-export const exportStl = (api: SolidApi, name: string) =>
-  api.execute("file.export", { path: `/downloads/${name.replace(/[^a-z0-9_.-]/gi, "_")}.stl`, format: "stl" });
+/**
+ * Exports the current body as binary STL. SolidCraft hands finished files to a blob
+ * download anchor (outside embed mode), so the anchor click is intercepted to keep the bytes.
+ */
+export async function exportStl(frame: HTMLIFrameElement, api: SolidApi, name: string): Promise<Blob> {
+  const win = frame.contentWindow as (Window & typeof globalThis) | null;
+  if (!win) throw Error("The CAD editor is not loaded.");
+  const anchor = win.HTMLAnchorElement.prototype, native = anchor.click;
+  let captured: Promise<Blob> | null = null;
+  anchor.click = function (this: HTMLAnchorElement) {
+    if (this.download && this.href.startsWith("blob:")) captured = fetch(this.href).then(r => r.blob());
+    else native.call(this);
+  };
+  try {
+    await api.execute("file.export", { path: `/downloads/${name.replace(/[^a-z0-9_.-]/gi, "_")}.stl`, format: "stl" });
+    const deadline = Date.now() + 15000;
+    while (!captured && Date.now() < deadline) await sleep(50);
+    if (!captured) throw Error("SolidCraft did not produce an STL file.");
+    const blob: Blob = await captured;
+    if (blob.size < 84) throw Error("The STL file is empty.");
+    return new Blob([blob], { type: "model/stl" });
+  } finally {
+    anchor.click = native;
+  }
+}
+
+/** Turns on SolidCraft's own agent pointer so viewers see the build being driven. */
+export const showAgentCursor = (api: SolidApi) =>
+  api.request("ui.agent_cursor", { show: true, follow_camera: true, speed: 3 }).catch(() => {});

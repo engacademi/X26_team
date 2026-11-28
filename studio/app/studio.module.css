@@ -28,3 +28,4 @@
 .buttons button:disabled { opacity: 0.4; cursor: default; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 8px #8fe3b400; } }
 @media (prefers-reduced-motion: reduce) { .rail li[data-state="current"]::before { animation: none; } }
+.download { display: block; margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: #8fe3b4; color: #0f1412; font-weight: 600; text-decoration: none; }

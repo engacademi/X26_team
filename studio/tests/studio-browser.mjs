@@ -33,4 +33,13 @@ for (const [button, done] of [
   console.log(`${button}: ok in ${((Date.now() - started) / 1000).toFixed(1)} s ·`, await page.locator("aside").getByText("Checked").textContent());
   await page.screenshot({ path: `tests/out-${button.replace(/\W+/g, "-")}.png` });
 }
+await page.getByRole("button", { name: "Approve and export STL" }).click();
+await waitFor("STL exported", 30000);
+const link = page.locator("aside a[download]");
+const download = await Promise.all([page.waitForEvent("download"), link.click()]).then(([d]) => d);
+const bytes = await (await import("node:fs/promises")).readFile(await download.path());
+const triangles = bytes.readUInt32LE(80);
+if (bytes.length !== 84 + triangles * 50) throw Error(`Not a binary STL: ${bytes.length} bytes, ${triangles} triangles`);
+console.log(`STL: ${download.suggestedFilename()} · ${bytes.length} bytes · ${triangles} triangles`);
+await page.screenshot({ path: "tests/out-approved.png" });
 await browser.close();
