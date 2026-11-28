@@ -30,7 +30,7 @@ export async function buildCad(
     engine,
     profile,
     step,
-    reducedMotion ? 0 : 500,
+    { pauseMs: reducedMotion ? 0 : 500 },
   );
   if (!exportFile) return;
   step("Measuring the exported STL");

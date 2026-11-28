@@ -19,7 +19,16 @@ export const area = (points: Point[]) =>
   }, 0)) / 2;
 
 function intersects(a: Point, b: Point, c: Point, d: Point) {
-  return cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0;
+  const sideC = cross(a, b, c), sideD = cross(a, b, d);
+  const sideA = cross(c, d, a), sideB = cross(c, d, b);
+  if (sideC * sideD < 0 && sideA * sideB < 0) return true;
+  // A nonadjacent vertex on an edge also makes an invalid CAD wire.
+  const onEdge = (side: number, p: Point, start: Point, end: Point) =>
+    Math.abs(side) < 1e-8 &&
+    p[0] >= Math.min(start[0], end[0]) && p[0] <= Math.max(start[0], end[0]) &&
+    p[1] >= Math.min(start[1], end[1]) && p[1] <= Math.max(start[1], end[1]);
+  return onEdge(sideC, c, a, b) || onEdge(sideD, d, a, b) ||
+    onEdge(sideA, a, c, d) || onEdge(sideB, b, c, d);
 }
 
 export function inside(p: Point, outline: Point[]) {

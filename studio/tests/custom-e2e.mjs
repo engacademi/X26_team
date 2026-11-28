@@ -3,6 +3,7 @@
 // then: node tests/custom-e2e.mjs [http://localhost:3300]
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
+import { waitForBuild } from "./wait-for-build.mjs";
 
 const base = process.argv[2] ?? "http://localhost:3300";
 const token = process.env.FIK_DEV_TOKEN ?? "test";
@@ -19,7 +20,7 @@ const command = async (type, args = {}) => {
 };
 const assert = (ok, message) => { if (!ok) throw Error(`FAILED: ${message}`); console.log(`✓ ${message}`); };
 
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+const browser = await chromium.launch({ channel: "chromium", args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-compositing"] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
 page.on("pageerror", e => console.log("pageerror:", e.message));
 await page.goto(base);
@@ -36,17 +37,18 @@ const keychainCall = command("design_custom_part", {
   holes: [{ x_mm: 42, y_mm: 15, diameter_mm: 5 }], thickness_mm: 3,
 });
 await page.locator("[aria-label='Mock design']").waitFor({ state: "visible", timeout: 10000 });
-await page.waitForTimeout(1700);
-await page.screenshot({ path: "tests/out-custom-mock.png" });
 assert((await caption.textContent())?.includes("Drafting a mock design"), "page shows the mock design before building");
+await page.screenshot({ path: "tests/out-custom-mock.png" });
 const keychain = await keychainCall;
+const keychainBuild = await waitForBuild(base, keychain);
 const expectedKeychain = (50 * 30 - 2 * 50 - Math.PI * 6.25) * 3;
-assert(keychain.ok && keychain.status === "built" && Math.abs(keychain.volume_mm3 - expectedKeychain) < 2,
-  `keychain built and checked (${keychain.volume_mm3} mm³, expected ${Math.round(expectedKeychain)})`);
+assert(keychain.ok && Math.abs(keychainBuild.volume_mm3 - expectedKeychain) < 2,
+  `keychain built and checked (${keychainBuild.volume_mm3} mm³, expected ${Math.round(expectedKeychain)})`);
 await page.screenshot({ path: "tests/out-custom-keychain.png" });
 
 const thicker = await command("revise_design", { change_summary: "Make it 4 mm thick", thickness_mm: 4 });
-assert(thicker.ok && thicker.design.params.thickness_mm === 4 && Math.abs(thicker.volume_mm3 - expectedKeychain * 4 / 3) < 2,
+const thickerBuild = await waitForBuild(base, thicker);
+assert(thicker.ok && thicker.design.params.thickness_mm === 4 && Math.abs(thickerBuild.volume_mm3 - expectedKeychain * 4 / 3) < 2,
   "revision kept the outline and rebuilt at 4 mm");
 
 const bracket = await command("design_custom_part", {
@@ -55,8 +57,9 @@ const bracket = await command("design_custom_part", {
   holes: [{ x_mm: 45, y_mm: 7.5, diameter_mm: 5 }, { x_mm: 7.5, y_mm: 45, diameter_mm: 5 }], thickness_mm: 4,
 });
 const expectedBracket = (60 * 15 + 15 * 45 - 2 * Math.PI * 6.25) * 4;
-assert(bracket.ok && bracket.status === "built" && Math.abs(bracket.volume_mm3 - expectedBracket) < 2,
-  `L bracket built and checked (${bracket.volume_mm3} mm³)`);
+const bracketBuild = await waitForBuild(base, bracket);
+assert(bracket.ok && Math.abs(bracketBuild.volume_mm3 - expectedBracket) < 2,
+  `L bracket built and checked (${bracketBuild.volume_mm3} mm³)`);
 await page.screenshot({ path: "tests/out-custom-bracket.png" });
 
 const approved = await command("approve_design");
@@ -68,6 +71,7 @@ const bytes = await readFile(await download.path());
 const triangles = bytes.readUInt32LE(80);
 assert(bytes.length === 84 + triangles * 50, `page exported ${download.suggestedFilename()} (${triangles} triangles)`);
 
+const beforeRejection = await command("get_status");
 const star = [0, 2, 4, 1, 3].map(i => {
   const a = (Math.PI * 2 * i) / 5 + Math.PI / 2;
   return [40 + 40 * Math.cos(a), 40 + 40 * Math.sin(a)];
@@ -75,7 +79,17 @@ const star = [0, 2, 4, 1, 3].map(i => {
 const rejected = await command("design_custom_part", { brief: "A star", title: "Star", outline_mm: star });
 assert(rejected.ok === false && /crosses itself/.test(rejected.reason), `invalid star rejected: "${rejected.reason}"`);
 const status = await command("get_status");
-assert(status.design.params.title === "L bracket", "a rejected shape leaves the current design untouched");
+assert(status.design.params.title === "L bracket" && status.brief === beforeRejection.brief &&
+  status.revision === beforeRejection.revision, "a rejected shape preserves the approved design, brief and revision");
+
+await page.getByText("Controls without voice", { exact: true }).click();
+await page.getByRole("button", { name: "Custom part: keychain tag" }).click();
+await page.waitForFunction(async previous => {
+  const current = await (await fetch("/api/session")).json();
+  return current.revision > previous && current.stage === "designed";
+}, status.revision, { timeout: 90000 });
+const fresh = await command("get_status");
+assert(fresh.approved === null && fresh.design.params.title === "X26 keychain tag", "a manual build clears approval of the previous voice revision");
 
 await browser.close();
 console.log("\nCustom part flow passed");

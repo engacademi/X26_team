@@ -1,6 +1,11 @@
-# Fik phone stand demo
+# Fik demos
 
 Fik builds an editable phone stand in SolidCraft from VoiceOS tool calls or browser controls. An approved revision has a downloadable STL. Fabrication offers a simulated print order and a manufacturer RFQ draft with the same STL attached locally by the desktop bridge.
+
+| Rehearsal | Web app | Install in VoiceOS |
+| --- | --- | --- |
+| Badge to stand and custom flat parts from the [presenter script](docs/DEMO_SCRIPT.md) | [Studio setup](studio/README.md), port 3100 | [Badge and custom-part integration](voiceos/README.md) in `voiceos/` |
+| Phone stand with a measured STL and attachment checksum | Repository root, port 3000, using the steps below | `voiceos-stand/` |
 
 ## Run on the demo computer
 

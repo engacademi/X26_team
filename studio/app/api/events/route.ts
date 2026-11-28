@@ -11,6 +11,7 @@ export async function GET(request: Request) {
       const send = (event: FikEvent) => {
         try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`)); } catch { cleanup(); }
       };
+      const firstSubscriber = session.subscribers.size === 0;
       session.subscribers.add(send);
       session.lastSeen = Date.now();
       const ping = setInterval(() => {
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
       request.signal.addEventListener("abort", () => { cleanup(); try { controller.close(); } catch {} });
       controller.enqueue(encoder.encode(": connected\n\n"));
       // A design requested while no page was listening gets built as soon as one connects.
-      if (session.design && session.stage === "designing" && session.deliveredRevision < session.revision) {
+      if (session.design && session.stage === "designing" && (firstSubscriber || session.deliveredRevision < session.revision)) {
         session.deliveredRevision = session.revision;
         send({ type: "design.requested", revision: session.revision, design: session.design });
       }

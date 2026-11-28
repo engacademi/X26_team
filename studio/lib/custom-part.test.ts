@@ -82,6 +82,11 @@ describe("custom flat parts", () => {
     expect(() => custom({ title: "Huge", outline_mm: [[0, 0], [400, 0], [400, 50], [0, 50]] })).toThrow(/keep it within 250/);
   });
 
+  it("rejects an outline that touches a nonadjacent edge without crossing it", () => {
+    expect(() => custom({ outline_mm: [[0, 0], [20, 0], [20, 15], [10, 0], [0, 15]] }))
+      .toThrow(/crosses itself/);
+  });
+
   it("rejects a missing outline", () => {
     expect(() => custom({ title: "Nothing" })).toThrow(/outline_mm/);
   });

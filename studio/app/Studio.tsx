@@ -10,7 +10,7 @@ import styles from "./studio.module.css";
 type FikEvent =
   | { type: "design.requested" | "design.revised"; revision: number; design: { recipe: string; params?: Record<string, unknown> } }
   | { type: "design.approved"; revision: number }
-  | { type: "order.status"; status: string };
+  | { type: "order.status"; status: string; order_id?: string };
 
 const stages = ["Described", "Designing", "Designed", "Approved", "In production", "Shipped"] as const;
 type Stage = (typeof stages)[number];
@@ -120,7 +120,7 @@ export default function Studio() {
   useEffect(() => { handlers.current = { build, approve, narrate }; }, [build, approve, narrate]);
 
   useEffect(() => {
-    if (!api) return;
+    if (!api || !ready) return;
     const source = new EventSource(`${api}/api/events`);
     source.onmessage = message => {
       const event = JSON.parse(message.data) as FikEvent;
@@ -128,11 +128,16 @@ export default function Studio() {
         setStage("Described"); handlers.current.build(event.design, event.revision);
       } else if (event.type === "design.approved") handlers.current.approve();
       else if (event.type === "order.status") {
-        setStage(/ship|deliver/i.test(event.status) ? "Shipped" : "In production"); handlers.current.narrate(event.status);
+        if (event.order_id) {
+          setStage(/ship|deliver/i.test(event.status) ? "Shipped" : "In production");
+          handlers.current.narrate(`Simulated print service · ${event.status}`);
+        } else {
+          handlers.current.narrate(event.status);
+        }
       }
     };
     return () => source.close();
-  }, []);
+  }, [ready]);
 
   const stand = design?.recipe === "phone_stand" ? design.params : null;
   const local = (d: { recipe: string; params?: Record<string, unknown> }) => build(d, revision + 1);

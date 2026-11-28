@@ -84,8 +84,13 @@ function waitForBuild(revision: number, ms: number): Promise<Build | null> {
 export function recordBuild(build: Build) {
   if (build.revision > session.revision && build.design) {
     // A build started from the page's own buttons moves the session forward too.
+    const design = normalize(build.design);
     session.revision = build.revision;
-    session.design = normalize(build.design);
+    session.design = design;
+    session.brief = "";
+    session.approved = null;
+    session.order = null;
+    session.rfq = null;
   }
   if (build.revision === session.revision) {
     session.build = build;
@@ -164,9 +169,9 @@ const MATERIALS: Record<string, number> = { pla: 0.12, petg: 0.15, resin: 0.3 };
 export async function runCommand(type: string, args: Args) {
   switch (type) {
     case "design_custom_part": {
-      session.brief = typeof args.brief === "string" ? args.brief : "";
       const design = tryCustom({ title: args.title, outline_mm: args.outline_mm, holes: args.holes, thickness_mm: args.thickness_mm });
       if ("ok" in design) return design;
+      session.brief = typeof args.brief === "string" ? args.brief : "";
       return { ok: true, ...(await startDesign("design.requested", design)) };
     }
     case "design_object": {
@@ -208,7 +213,7 @@ export async function runCommand(type: string, args: Args) {
     }
     case "fabricate": {
       const { approved, build, design } = session;
-      if (!approved || !build || !design)
+      if (!approved || approved.revision !== session.revision || !build || build.error || !design)
         throw new CommandError("Approve the design before sending it to be made.", 409);
       const quantity = Math.max(1, Math.min(500, Math.round(Number(args.quantity) || 1)));
       const material = String(args.material || "PLA");

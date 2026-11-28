@@ -12,7 +12,7 @@ npm run dev -- -p 3100
 
 Open http://localhost:3100. Without the Fik API, use "Controls without voice" in the right panel to build the badge, turn it into a phone stand, change the angle and export the STL.
 
-To connect Model A's API, set `NEXT_PUBLIC_FIK_API` (for example `http://localhost:8000`). The page then listens on `GET /api/events` and reports each finished build to `POST /api/build-result`.
+To connect VoiceOS, set `NEXT_PUBLIC_FIK_API` to the same origin you open in the browser (for example `http://localhost:3100`). The page then listens on `GET /api/events` and reports each finished build to `POST /api/build-result`.
 
 ## API for the VoiceOS integration
 
@@ -20,7 +20,7 @@ To connect Model A's API, set `NEXT_PUBLIC_FIK_API` (for example `http://localho
 
 | Route | Purpose |
 | --- | --- |
-| `POST /api/commands` | `{ type, args }` from the VoiceOS tools (`design_object`, `revise_design`, `approve_design`, `fabricate`, `get_status`). Needs `Authorization: Bearer $FIK_DEV_TOKEN`. Design commands wait up to `FIK_BUILD_WAIT_MS` for the page to build. |
+| `POST /api/commands` | `{ type, args }` from the VoiceOS tools (`design_object`, `design_custom_part`, `revise_design`, `approve_design`, `fabricate`, `get_status`). Needs `Authorization: Bearer $FIK_DEV_TOKEN`. Design commands wait up to `FIK_BUILD_WAIT_MS` for the page to build. |
 | `GET /api/session` | Current snapshot |
 | `GET /api/events` | Server-sent events for this page |
 | `POST /api/build-result` | The page reports each build |

@@ -2,6 +2,7 @@
 // Run the dev server with FIK_DEV_TOKEN=test NEXT_PUBLIC_FIK_API=http://localhost:3200 FIK_ORDER_STEP_MS=1500,
 // then: node tests/api-e2e.mjs [http://localhost:3200]
 import { chromium } from "playwright";
+import { waitForBuild } from "./wait-for-build.mjs";
 
 const base = process.argv[2] ?? "http://localhost:3200";
 const token = process.env.FIK_DEV_TOKEN ?? "test";
@@ -21,24 +22,30 @@ const assert = (ok, message) => { if (!ok) throw Error(`FAILED: ${message}`); co
 const unauthorized = await fetch(`${base}/api/commands`, { method: "POST", body: JSON.stringify({ type: "get_status" }) });
 assert(unauthorized.status === 401, "rejects a call without the dev token");
 
-const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+const queued = await command("design_object", { brief: "A badge requested before Studio opens", recipe: "lanyard_badge" });
+assert(["waiting_for_studio", "still_building"].includes(queued.status), "accepts a design before CAD is ready");
+const browser = await chromium.launch({ channel: "chromium", args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-compositing"] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on("pageerror", e => console.log("pageerror:", e.message));
 await page.goto(base);
 const caption = page.locator("main [role=status]");
-for (let i = 0; i < 500 && !(await caption.textContent())?.includes("Ready"); i++) await page.waitForTimeout(300);
-assert((await caption.textContent())?.includes("Ready"), "Studio page and SolidCraft are ready");
+await page.locator("aside").getByText(/Checked:/).waitFor({ timeout: 150000 });
+const recovered = await command("get_status");
+assert(recovered.build?.revision === queued.revision && recovered.build.volume_mm3 > 0, "cold start builds the queued revision");
 for (let i = 0; i < 50 && !(await command("get_status")).studio_connected; i++) await page.waitForTimeout(200);
 
 const badge = await command("design_object", { brief: "A lanyard badge for the X26 hackathon", recipe: "lanyard_badge" });
-assert(badge.status === "built" && badge.volume_mm3 > 0, `badge built and checked (${badge.volume_mm3} mm³)`);
-assert(/phone stand/i.test(badge.next), "result steers the agent to offer the phone stand");
+const badgeBuild = await waitForBuild(base, badge);
+assert(badgeBuild.volume_mm3 > 0, `badge built and checked (${badgeBuild.volume_mm3} mm³)`);
+if (badge.status === "built") assert(/phone stand/i.test(badge.next), "result steers the agent to offer the phone stand");
 
 const stand = await command("revise_design", { change_summary: "Turn it into a phone stand", recipe: "phone_stand", device_thickness_mm: 9 });
-assert(stand.status === "built" && stand.design.params.stand_width_mm === 54, "badge became a 54 mm wide phone stand");
+await waitForBuild(base, stand);
+assert(stand.design.params.stand_width_mm === 54, "badge became a 54 mm wide phone stand");
 
 const angled = await command("revise_design", { change_summary: "70 degrees", viewing_angle_deg: "70" });
-assert(angled.status === "built" && angled.design.params.viewing_angle_deg === 70 && angled.revision === stand.revision + 1, "A/B answer rebuilt at 70°");
+await waitForBuild(base, angled);
+assert(angled.design.params.viewing_angle_deg === 70 && angled.revision === stand.revision + 1, "A/B answer rebuilt at 70°");
 await page.screenshot({ path: "tests/out-api-stand-70.png" });
 
 const approved = await command("approve_design");
